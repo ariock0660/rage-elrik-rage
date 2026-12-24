@@ -967,13 +967,13 @@ export default function App() {
             </button>
           </div>
 
-          {/* Centered custom SVG Title Lockup: RAGE ÈLRIK RAGE */}
+          {/* Centered custom SVG Title Lockup: RAGE ELRIK RAGE */}
           <div className="flex flex-col items-center text-center -mt-10 sm:-mt-14 pointer-events-auto">
             <svg
               viewBox="0 0 600 185"
               className="w-[310px] sm:w-[490px] md:w-[560px] h-auto drop-shadow-[0_6px_0_rgba(43,33,24,0.92)]"
               role="img"
-              aria-label="Rage Èlrik Rage"
+              aria-label="Rage Elrik Rage"
             >
               {/* Horned Viking helmet crest */}
               <path
@@ -1030,7 +1030,7 @@ export default function App() {
                 paintOrder="stroke fill"
                 letterSpacing="3"
               >
-                ÈLRIK
+                ELRIK
               </text>
               <text
                 x="300"
@@ -1140,7 +1140,7 @@ export default function App() {
                   : hud.displayDeaths <= 0
                   ? 'Score parfait ! Prêt pour la suite ?'
                   : `${hud.levelName} vaincu — le prochain pique davantage.`
-                : 'Incroyable ! Tu as survécu aux 20 niveaux de Rage Èlrik Rage !'}
+                : 'Incroyable ! Tu as survécu aux 20 niveaux de Rage Elrik Rage !'}
             </p>
 
             <div className="grid grid-cols-3 gap-2 mb-5">

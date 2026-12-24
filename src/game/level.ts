@@ -26,7 +26,7 @@ export const SARCASTIC_QUIPS: string[] = [
   'Oups, petit détail oublié.',
   'Belle cascade, 2 / 10.',
   'Promis, le prochain est gentil.',
-  'Èlrik approuve ce fail.',
+  'Elrik approuve ce fail.',
   'Un saut plein d’optimisme.',
 ];
 
@@ -122,7 +122,7 @@ export const LEVEL_METAS: LevelMeta[] = [
   { index: 6, name: 'Pluie d’enclumes', difficulty: 'Difficile', theme: THEME_DUSK },
   { index: 7, name: 'Saut de la foi', difficulty: 'Très difficile', theme: THEME_DUSK },
   { index: 8, name: 'Labyrinthe troll', difficulty: 'Extrême', theme: THEME_CRIMSON },
-  { index: 9, name: 'Citadelle d’Èlrik', difficulty: 'Cauchemar', theme: THEME_CRIMSON },
+  { index: 9, name: 'Citadelle d’Elrik', difficulty: 'Cauchemar', theme: THEME_CRIMSON },
   // 10 Underground auto-scroll levels (faster chase wall + denser brutal traps)
   { index: 10, name: 'Galerie maudite', difficulty: 'Difficile+', theme: THEME_CAVE, underground: true, scrollSpeed: 64 },
   { index: 11, name: 'Puits des pics', difficulty: 'Très difficile', theme: THEME_CAVE, underground: true, scrollSpeed: 72 },
@@ -132,7 +132,7 @@ export const LEVEL_METAS: LevelMeta[] = [
   { index: 15, name: 'Faille fuyante', difficulty: 'Sadique', theme: THEME_CRYSTAL, underground: true, scrollSpeed: 96 },
   { index: 16, name: 'Escalier des enfers', difficulty: 'Sadique+', theme: THEME_MAGMA, underground: true, scrollSpeed: 102 },
   { index: 17, name: 'Couloir infernal', difficulty: 'Infernal', theme: THEME_MAGMA, underground: true, scrollSpeed: 108 },
-  { index: 18, name: 'Fosse d’Èlrik', difficulty: 'Légendaire', theme: THEME_ABYSS, underground: true, scrollSpeed: 114 },
+  { index: 18, name: 'Fosse d’Elrik', difficulty: 'Légendaire', theme: THEME_ABYSS, underground: true, scrollSpeed: 114 },
   { index: 19, name: 'Cœur de lave', difficulty: 'Ultime', theme: THEME_ABYSS, underground: true, scrollSpeed: 122 },
 ];
 
@@ -560,7 +560,7 @@ function addUndergroundAmbush(b: Builder, tier: number): number {
 }
 
 /**
- * Builds any of the 20 escalating "Unfair / Troll" levels for Rage Èlrik Rage
+ * Builds any of the 20 escalating "Unfair / Troll" levels for Rage Elrik Rage
  * (1–10: surface, 11–20: underground auto-scroll with denser traps).
  */
 export function buildLevel(rawIndex = 0): LevelData {
@@ -657,8 +657,8 @@ export function buildLevel(rawIndex = 0): LevelData {
       goalX = addFinalAmbush(b, 8);
       break;
 
-    case 9: // 10. Citadelle d'Èlrik (Cauchemar)
-      addSafeStart(b, 'RAGE ÈLRIK RAGE', 8);
+    case 9: // 10. Citadelle d'Elrik (Cauchemar)
+      addSafeStart(b, 'RAGE ELRIK RAGE', 8);
       addTrapCoinBrick(b, 2);
       addCrumbleBridge(b, 5, true, 3);
       addCursedArch(b, 4, true);
@@ -756,7 +756,7 @@ export function buildLevel(rawIndex = 0): LevelData {
       goalX = addUndergroundAmbush(b, 7);
       break;
 
-    case 18: // 19. Fosse d’Èlrik (114 px/s)
+    case 18: // 19. Fosse d’Elrik (114 px/s)
       addSafeStart(b, 'La lave monte !', 7);
       addSpeedCrumbleRun(b, 2);
       addTwinThwompBridge(b, 2);

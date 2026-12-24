@@ -19,10 +19,10 @@ export interface ActionFrames {
 }
 
 export const VALKYRIE_URLS: Record<PlayerAction, string> = {
-  run: '/assets/aistudio/course_2360bc27.jpg',
-  jump: '/assets/aistudio/saut_52ebdcd9.jpg',
-  doubleJump: '/assets/aistudio/double_saut_ee539260.jpg',
-  turn: '/assets/aistudio/retourner_fa0acac2.jpg',
+  run: './assets/aistudio/course_2360bc27.jpg',
+  jump: './assets/aistudio/saut_52ebdcd9.jpg',
+  doubleJump: './assets/aistudio/double_saut_ee539260.jpg',
+  turn: './assets/aistudio/retourner_fa0acac2.jpg',
 };
 
 export const DEFAULT_SPRITESHEET_CONFIG: SpritesheetConfig = {
