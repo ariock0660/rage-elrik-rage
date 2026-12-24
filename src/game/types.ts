@@ -1,0 +1,327 @@
+export const TILE_SIZE = 48;
+export const WORLD_ROWS = 15;
+export const WORLD_HEIGHT = WORLD_ROWS * TILE_SIZE; // 720
+export const GROUND_ROW = 12;
+export const GROUND_Y = GROUND_ROW * TILE_SIZE; // 576
+
+// Player physics constants
+export const PLAYER_VISUAL_W = 54;
+export const PLAYER_VISUAL_H = 66;
+// Forgiving Celeste-style hitbox (smaller than visual sprite)
+export const PLAYER_HITBOX_W = 24;
+export const PLAYER_HITBOX_H = 40;
+
+export const MAX_RUN_SPEED = 315;
+export const GROUND_ACCEL = 2650;
+export const GROUND_DECEL = 2900;
+export const SKID_DECEL = 4000;
+export const AIR_ACCEL = 2100;
+export const AIR_DECEL = 1100;
+
+export const GRAVITY_UP = 1550;
+export const GRAVITY_DOWN = 2250;
+export const MAX_FALL_SPEED = 860;
+
+export const JUMP_VY = -595;
+export const DOUBLE_JUMP_VY = -565;
+export const JUMP_CUT_MULT = 0.45;
+
+export const COYOTE_TIME = 0.11;
+export const JUMP_BUFFER_TIME = 0.12;
+export const SKID_DURATION = 0.34;
+export const TURN_DURATION = 0.24;
+export const RESPAWN_DELAY = 0.52;
+
+export type GameMode = 'title' | 'playing' | 'paused' | 'victory';
+
+export type PlayerAction = 'run' | 'jump' | 'doubleJump' | 'turn';
+
+export type TileKind = 'grass' | 'dirt' | 'brick' | 'question' | 'stone' | 'invisible' | 'crumble' | 'used';
+
+export interface Tile {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: TileKind;
+  // Runtime state
+  revealed: boolean; // For invisible blocks
+  solid: boolean;
+  hitBump: number; // Visual bounce timer after hitting from below
+  // Crumble state
+  crumbleState: 'idle' | 'shaking' | 'falling' | 'gone';
+  crumbleTimer: number;
+  vy: number;
+  origY: number;
+  // Optional cosmetic text/clue
+  hasGrassTop?: boolean;
+  hasJokeFace?: boolean;
+}
+
+export interface Spike {
+  id: number;
+  x: number;
+  y: number; // Base Y when retracted/hidden position anchor
+  w: number;
+  h: number;
+  dir: 'up' | 'down';
+  hidden: boolean;
+  triggerRadiusX: number;
+  triggerRadiusY: number;
+  extendProgress: number; // 0 = hidden, 1 = fully out
+  triggered: boolean;
+  origY: number;
+}
+
+export interface FallingBlock {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  origY: number;
+  triggerX: number;
+  triggerWidth: number;
+  requireCoinId?: number;
+  state: 'waiting' | 'rumbling' | 'falling' | 'landed';
+  rumbleTimer: number;
+  vy: number;
+  spikedBottom: boolean;
+  hiddenUntilTriggered?: boolean;
+}
+
+export interface MovingPlatform {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  origX: number;
+  origY: number;
+  targetX: number;
+  targetY: number;
+  // Troll dodge mechanic: dashes away suddenly once player jumps near it
+  dodgeOnJump: boolean;
+  dodgeTriggerRadius: number;
+  dodged: boolean;
+  moveProgress: number; // 0..1
+  speed: number;
+  oscillateAfterDodge: boolean;
+  oscDir: number;
+  vx: number;
+  vy: number;
+}
+
+export interface Coin {
+  id: number;
+  x: number;
+  y: number;
+  r: number;
+  kind: 'normal' | 'trap' | 'mercy';
+  collected: boolean;
+  label?: string;
+  bobOffset: number;
+}
+
+export interface Signpost {
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface Checkpoint {
+  x: number;
+  y: number;
+  activated: boolean;
+}
+
+export interface GoalFlag {
+  x: number;
+  y: number; // Bottom Y anchored on ground
+  poleHeight: number;
+  reached: boolean;
+  wavePhase: number;
+}
+
+export interface DeathMarker {
+  x: number;
+  y: number;
+}
+
+export interface Particle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  shape: 'square' | 'circle' | 'ring';
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface Player {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  facing: 1 | -1;
+  grounded: boolean;
+  onPlatformId: number | null;
+  jumpsRemaining: number;
+  coyoteTimer: number;
+  jumpBufferTimer: number;
+  skidTimer: number;
+  skidMaxDuration: number;
+  action: PlayerAction;
+  animTime: number;
+  idleTime: number;
+  runDist: number;
+  squashX: number;
+  squashY: number;
+  dead: boolean;
+  respawnTimer: number;
+  deathVy: number;
+  deathVx: number;
+  deathRot: number;
+  aliveTime: number;
+  // Previous step state for jump-cut & platform carry
+  prevJumpHeld: boolean;
+  justUsedDoubleJump: boolean;
+}
+
+export type GameEventType =
+  | 'jump'
+  | 'doubleJump'
+  | 'land'
+  | 'skid'
+  | 'coin'
+  | 'trapCoin'
+  | 'mercyCoin'
+  | 'bonk'
+  | 'invisibleReveal'
+  | 'crumbleStart'
+  | 'spikePop'
+  | 'blockRumble'
+  | 'blockLand'
+  | 'platformDodge'
+  | 'checkpoint'
+  | 'death'
+  | 'victory';
+
+export interface GameEvent {
+  type: GameEventType;
+  x: number;
+  y: number;
+  message?: string;
+}
+
+export interface InputState {
+  left: boolean;
+  right: boolean;
+  jumpHeld: boolean;
+  jumpJustPressed: boolean;
+}
+
+export interface LevelTheme {
+  skyTop: string;
+  skyMid: string;
+  skyBot: string;
+  hillLight: string;
+  hillDark: string;
+}
+
+export interface LevelData {
+  index: number;
+  name: string;
+  difficulty: string;
+  theme: LevelTheme;
+  underground: boolean;
+  scrollSpeed: number; // px/s (0 = no forced scroll)
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  tiles: Tile[];
+  spikes: Spike[];
+  fallingBlocks: FallingBlock[];
+  platforms: MovingPlatform[];
+  coins: Coin[];
+  signs: Signpost[];
+  checkpoint: Checkpoint;
+  goal: GoalFlag;
+}
+
+export interface WorldState {
+  mode: GameMode;
+  levelIndex: number;
+  level: LevelData;
+  player: Player;
+  deaths: number; // Real deaths count
+  mercyBonus: number; // Subtracted from displayed deaths (can go negative!)
+  elapsedTime: number;
+  coinsCollected: number;
+  trapsTriggered: number;
+  cameraX: number;
+  chaseX: number; // Left deadly auto-scroll wall X (used on underground levels)
+  scrollGraceTimer: number; // Brief pause before auto-scroll starts creeping
+  shakeTrauma: number;
+  hitstopTimer: number;
+  lastQuip: string;
+  quipTimer: number;
+  deathMarkers: DeathMarker[];
+  floatingTexts: FloatingText[];
+  particles: Particle[];
+  events: GameEvent[];
+  checkpointReached: boolean;
+  bestTime: number | null;
+}
+
+export interface HudSnapshot {
+  mode: GameMode;
+  levelIndex: number;
+  levelName: string;
+  levelDifficulty: string;
+  isUnderground: boolean;
+  scrollSpeed: number;
+  chaseClose: boolean;
+  displayDeaths: number;
+  realDeaths: number;
+  mercyBonus: number;
+  elapsedTime: number;
+  progressPct: number;
+  coinsCollected: number;
+  trapsTriggered: number;
+  checkpointReached: boolean;
+  lastQuip: string;
+  quipVisible: boolean;
+  bestTime: number | null;
+}
+
+export type SpriteSourceMode = 'valkyrie' | 'custom' | 'placeholder';
+export type SpriteLayout = '4x4' | '16x1' | '8x2';
+export type FrameSizePreset = 'auto' | '32' | '64' | '96' | '128' | 'custom';
+
+export interface SpritesheetConfig {
+  mode: SpriteSourceMode;
+  layout: SpriteLayout;
+  framePreset: FrameSizePreset;
+  customFrameW: number;
+  customFrameH: number;
+  removeWhiteBg: boolean;
+  customImageName: string | null;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Trap Valkyrie",
+  "description": "Un jeu de plateforme 2D die-and-retry piégé façon Unfair Mario avec intégration de spritesheets 16 frames.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

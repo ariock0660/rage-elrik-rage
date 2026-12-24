@@ -1,0 +1,978 @@
+import { buildLevel, SARCASTIC_QUIPS } from './level';
+import {
+  AIR_ACCEL,
+  AIR_DECEL,
+  COYOTE_TIME,
+  DOUBLE_JUMP_VY,
+  GRAVITY_DOWN,
+  GRAVITY_UP,
+  GROUND_ACCEL,
+  GROUND_DECEL,
+  HudSnapshot,
+  InputState,
+  JUMP_BUFFER_TIME,
+  JUMP_CUT_MULT,
+  JUMP_VY,
+  LevelData,
+  MAX_FALL_SPEED,
+  MAX_RUN_SPEED,
+  PLAYER_HITBOX_H,
+  PLAYER_HITBOX_W,
+  Particle,
+  Player,
+  RESPAWN_DELAY,
+  SKID_DECEL,
+  SKID_DURATION,
+  TILE_SIZE,
+  TURN_DURATION,
+  WorldState,
+} from './types';
+
+const PARTICLE_POOL_SIZE = 120;
+export const SCROLL_GRACE_TIME = 1.6;
+export const CHASE_START_OFFSET = 250; // px behind spawnX / checkpointX (visible near left edge)
+
+export function createParticlePool(): Particle[] {
+  const pool: Particle[] = [];
+  for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+    pool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      size: 4,
+      color: '#ffffff',
+      life: 0,
+      maxLife: 0.4,
+      gravity: 0,
+      shape: 'square',
+    });
+  }
+  return pool;
+}
+
+export function spawnParticle(
+  pool: Particle[],
+  opts: Omit<Particle, 'active' | 'life'>
+): void {
+  for (let i = 0; i < pool.length; i++) {
+    const p = pool[i];
+    if (!p.active) {
+      p.active = true;
+      p.x = opts.x;
+      p.y = opts.y;
+      p.vx = opts.vx;
+      p.vy = opts.vy;
+      p.size = opts.size;
+      p.color = opts.color;
+      p.life = opts.maxLife;
+      p.maxLife = opts.maxLife;
+      p.gravity = opts.gravity;
+      p.shape = opts.shape;
+      return;
+    }
+  }
+}
+
+export function spawnBurst(
+  pool: Particle[],
+  x: number,
+  y: number,
+  count: number,
+  color: string,
+  speed = 160,
+  gravity = 520,
+  size = 5
+): void {
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
+    const spd = speed * (0.45 + Math.random() * 0.75);
+    spawnParticle(pool, {
+      x,
+      y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd - 45,
+      size: size * (0.7 + Math.random() * 0.6),
+      color,
+      maxLife: 0.35 + Math.random() * 0.25,
+      gravity,
+      shape: 'square',
+    });
+  }
+}
+
+export function createPlayer(spawnX: number, spawnY: number): Player {
+  return {
+    x: spawnX,
+    y: spawnY,
+    vx: 0,
+    vy: 0,
+    w: PLAYER_HITBOX_W,
+    h: PLAYER_HITBOX_H,
+    facing: 1,
+    grounded: false,
+    onPlatformId: null,
+    jumpsRemaining: 2,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    skidTimer: 0,
+    skidMaxDuration: SKID_DURATION,
+    action: 'run',
+    animTime: 0,
+    idleTime: 0,
+    runDist: 0,
+    squashX: 1,
+    squashY: 1,
+    dead: false,
+    respawnTimer: 0,
+    deathVy: 0,
+    deathVx: 0,
+    deathRot: 0,
+    aliveTime: 0,
+    prevJumpHeld: false,
+    justUsedDoubleJump: false,
+  };
+}
+
+export function createInitialWorld(bestTime: number | null = null, levelIndex = 0): WorldState {
+  const level = buildLevel(levelIndex);
+  const initialChaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
+  return {
+    mode: 'title',
+    levelIndex: level.index,
+    level,
+    player: createPlayer(level.spawnX, level.spawnY),
+    deaths: 0,
+    mercyBonus: 0,
+    elapsedTime: 0,
+    coinsCollected: 0,
+    trapsTriggered: 0,
+    cameraX: 0,
+    chaseX: initialChaseX,
+    scrollGraceTimer: level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0,
+    shakeTrauma: 0,
+    hitstopTimer: 0,
+    lastQuip: '',
+    quipTimer: 0,
+    deathMarkers: [],
+    floatingTexts: [],
+    particles: createParticlePool(),
+    events: [],
+    checkpointReached: false,
+    bestTime,
+  };
+}
+
+export function loadLevelIntoWorld(
+  world: WorldState,
+  levelIndex: number,
+  bestTime: number | null = null,
+  startPlaying = true
+): void {
+  const level = buildLevel(levelIndex);
+  world.levelIndex = level.index;
+  world.level = level;
+  world.player = createPlayer(level.spawnX, level.spawnY);
+  world.deaths = 0;
+  world.mercyBonus = 0;
+  world.elapsedTime = 0;
+  world.coinsCollected = 0;
+  world.trapsTriggered = 0;
+  world.cameraX = 0;
+  world.chaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
+  world.scrollGraceTimer = level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0;
+  world.shakeTrauma = 0;
+  world.hitstopTimer = 0;
+  world.lastQuip = '';
+  world.quipTimer = 0;
+  world.deathMarkers = [];
+  world.floatingTexts = [];
+  world.events = [];
+  world.checkpointReached = false;
+  world.bestTime = bestTime;
+  world.mode = startPlaying ? 'playing' : 'title';
+}
+
+export function resetLevelEntities(level: LevelData): void {
+  for (const t of level.tiles) {
+    t.y = t.origY;
+    t.vy = 0;
+    t.hitBump = 0;
+    t.crumbleState = 'idle';
+    t.crumbleTimer = 0;
+    if (t.kind === 'invisible') {
+      t.revealed = false;
+      t.solid = false;
+    } else {
+      t.solid = true;
+    }
+    if (t.kind === 'used') {
+      t.kind = 'question';
+    }
+  }
+  for (const s of level.spikes) {
+    if (s.hidden) {
+      s.extendProgress = 0;
+      s.triggered = false;
+      s.y = s.origY;
+    }
+  }
+  for (const b of level.fallingBlocks) {
+    b.y = b.origY;
+    b.vy = 0;
+    b.state = 'waiting';
+    b.rumbleTimer = 0;
+  }
+  for (const p of level.platforms) {
+    p.x = p.origX;
+    p.y = p.origY;
+    p.dodged = false;
+    p.moveProgress = 0;
+    p.oscDir = -1;
+    p.vx = 0;
+    p.vy = 0;
+  }
+  for (const c of level.coins) {
+    if (c.kind === 'trap' || c.kind === 'normal') {
+      c.collected = false;
+    }
+  }
+  level.goal.reached = false;
+}
+
+export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
+  const { level } = world;
+  resetLevelEntities(level);
+  const spawnX = keepCheckpoint && world.checkpointReached ? level.checkpoint.x : level.spawnX;
+  const spawnY =
+    keepCheckpoint && world.checkpointReached ? level.checkpoint.y - PLAYER_HITBOX_H : level.spawnY;
+
+  world.player = createPlayer(spawnX, spawnY);
+  world.hitstopTimer = 0;
+  world.shakeTrauma = 0;
+  world.floatingTexts = [];
+  if (!keepCheckpoint) {
+    level.checkpoint.activated = false;
+    world.checkpointReached = false;
+    world.deaths = 0;
+    world.mercyBonus = 0;
+    world.elapsedTime = 0;
+    world.coinsCollected = 0;
+    world.trapsTriggered = 0;
+    world.deathMarkers = [];
+    world.lastQuip = '';
+    world.quipTimer = 0;
+    for (const c of level.coins) {
+      c.collected = false;
+    }
+  }
+  world.cameraX = Math.max(0, spawnX - 240);
+  world.chaseX = level.scrollSpeed > 0 ? spawnX - CHASE_START_OFFSET : -9999;
+  world.scrollGraceTimer = level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0;
+}
+
+export function restartFullRun(world: WorldState): void {
+  respawnPlayer(world, false);
+  world.mode = 'playing';
+}
+
+function rectsOverlap(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number
+): boolean {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+export function killPlayer(world: WorldState, reasonX?: number, reasonY?: number): void {
+  const p = world.player;
+  if (p.dead || world.mode !== 'playing') return;
+
+  p.dead = true;
+  p.respawnTimer = RESPAWN_DELAY;
+  p.deathVx = -p.facing * 95;
+  p.deathVy = -420;
+  p.deathRot = 0;
+  world.deaths += 1;
+  world.hitstopTimer = 0.055;
+  world.shakeTrauma = 0.85;
+
+  const quip = SARCASTIC_QUIPS[(world.deaths - 1) % SARCASTIC_QUIPS.length];
+  world.lastQuip = quip;
+  world.quipTimer = 2.6;
+
+  // Record a subtle chalk X marker so players laugh & learn from earlier deaths
+  const mx = Math.max(24, Math.min(world.level.width - 24, reasonX ?? p.x + p.w / 2));
+  const my = Math.min(world.level.height - 60, reasonY ?? p.y + p.h / 2);
+  world.deathMarkers.push({ x: mx, y: my });
+  if (world.deathMarkers.length > 24) {
+    world.deathMarkers.shift();
+  }
+
+  world.floatingTexts.push({
+    x: mx,
+    y: Math.max(96, my - 26),
+    text: quip,
+    color: '#ffe169',
+    life: 1.5,
+    maxLife: 1.5,
+  });
+
+  spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 18, '#ff5c5c', 220, 620, 6);
+  spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 10, '#fff3b0', 150, 420, 4);
+  world.events.push({ type: 'death', x: p.x, y: p.y, message: quip });
+}
+
+export function getHudSnapshot(world: WorldState): HudSnapshot {
+  const maxGoalX = Math.max(1, world.level.goal.x - world.level.spawnX);
+  const progressPct = Math.max(
+    0,
+    Math.min(100, Math.round(((world.player.x - world.level.spawnX) / maxGoalX) * 100))
+  );
+  const chaseClose =
+    world.level.scrollSpeed > 0 && world.player.x - world.chaseX < 180;
+  return {
+    mode: world.mode,
+    levelIndex: world.levelIndex,
+    levelName: world.level.name,
+    levelDifficulty: world.level.difficulty,
+    isUnderground: world.level.underground,
+    scrollSpeed: world.level.scrollSpeed,
+    chaseClose,
+    displayDeaths: world.deaths - world.mercyBonus,
+    realDeaths: world.deaths,
+    mercyBonus: world.mercyBonus,
+    elapsedTime: world.elapsedTime,
+    progressPct: world.mode === 'victory' ? 100 : progressPct,
+    coinsCollected: world.coinsCollected,
+    trapsTriggered: world.trapsTriggered,
+    checkpointReached: world.checkpointReached,
+    lastQuip: world.lastQuip,
+    quipVisible: world.quipTimer > 0,
+    bestTime: world.bestTime,
+  };
+}
+
+function updateParticles(pool: Particle[], dt: number): void {
+  for (let i = 0; i < pool.length; i++) {
+    const p = pool[i];
+    if (!p.active) continue;
+    p.life -= dt;
+    if (p.life <= 0) {
+      p.active = false;
+      continue;
+    }
+    p.vy += p.gravity * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+}
+
+export function stepWorld(
+  world: WorldState,
+  input: InputState,
+  rawDt: number,
+  viewportWidth = 1024
+): void {
+  const dt = Math.min(Math.max(rawDt, 0), 0.05);
+  world.events.length = 0;
+
+  // Always tick waving flag, ambient coins & particles
+  world.level.goal.wavePhase += dt * 4.2;
+  world.shakeTrauma = Math.max(0, world.shakeTrauma - dt * 2.6);
+  if (world.quipTimer > 0) {
+    world.quipTimer = Math.max(0, world.quipTimer - dt);
+  }
+  updateParticles(world.particles, dt);
+
+  for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
+    const ft = world.floatingTexts[i];
+    ft.life -= dt;
+    ft.y -= dt * 34;
+    if (ft.life <= 0) world.floatingTexts.splice(i, 1);
+  }
+
+  if (world.mode === 'title') {
+    // Gentle idle breathing & occasional glance on the title screen
+    world.player.animTime += dt;
+    world.player.idleTime += dt;
+    world.player.grounded = true;
+    world.player.vx = 0;
+    world.player.action = 'run';
+    return;
+  }
+
+  if (world.mode === 'paused' || world.mode === 'victory') {
+    return;
+  }
+
+  // Hitstop freeze keeps rendering & shake alive while pausing physics briefly
+  if (world.hitstopTimer > 0) {
+    world.hitstopTimer = Math.max(0, world.hitstopTimer - dt);
+    return;
+  }
+
+  const { level, player: p } = world;
+  world.elapsedTime += dt;
+
+  // Handle death arc + automatic instant respawn
+  if (p.dead) {
+    p.deathVy += GRAVITY_UP * 0.9 * dt;
+    p.x += p.deathVx * dt;
+    p.y += p.deathVy * dt;
+    p.deathRot += dt * 9 * p.facing;
+    p.respawnTimer -= dt;
+    if (p.respawnTimer <= 0) {
+      respawnPlayer(world, true);
+    }
+    return;
+  }
+
+  p.aliveTime += dt;
+  p.animTime += dt;
+  p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
+  p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
+
+  // ── Update Platforms ──────────────────────────────────────────────────────
+  const pCenterX = p.x + p.w / 2;
+  const pCenterY = p.y + p.h / 2;
+
+  for (const plat of level.platforms) {
+    const prevX = plat.x;
+    const prevY = plat.y;
+
+    if (!plat.dodged && plat.dodgeOnJump) {
+      const dx = Math.abs(pCenterX - (plat.x + plat.w / 2));
+      const dy = Math.abs(pCenterY - plat.y);
+      if (!p.grounded && dx < plat.dodgeTriggerRadius && dy < 220) {
+        plat.dodged = true;
+        world.trapsTriggered += 1;
+        world.events.push({ type: 'platformDodge', x: plat.x, y: plat.y });
+        spawnBurst(world.particles, plat.x + plat.w / 2, plat.y + plat.h / 2, 8, '#fde68a', 130, 80, 4);
+      }
+    }
+
+    if (plat.dodged) {
+      if (plat.moveProgress < 1) {
+        plat.moveProgress = Math.min(1, plat.moveProgress + dt * plat.speed);
+        const eased = 1 - Math.pow(1 - plat.moveProgress, 3);
+        plat.x = plat.origX + (plat.targetX - plat.origX) * eased;
+        plat.y = plat.origY + (plat.targetY - plat.origY) * eased;
+      } else if (plat.oscillateAfterDodge) {
+        plat.moveProgress = 1;
+        const speed = 0.65;
+        plat.x += plat.oscDir * speed * 115 * dt;
+        const minX = Math.min(plat.origX, plat.targetX);
+        const maxX = Math.max(plat.origX, plat.targetX);
+        if (plat.x <= minX) {
+          plat.x = minX;
+          plat.oscDir = 1;
+        } else if (plat.x >= maxX) {
+          plat.x = maxX;
+          plat.oscDir = -1;
+        }
+      }
+    }
+
+    plat.vx = plat.x - prevX;
+    plat.vy = plat.y - prevY;
+  }
+
+  // Carry player with the moving platform they're standing on
+  if (p.grounded && p.onPlatformId !== null) {
+    const plat = level.platforms.find((pl) => pl.id === p.onPlatformId);
+    if (plat) {
+      p.x += plat.vx;
+      p.y += plat.vy;
+    }
+  }
+
+  // ── Horizontal movement & Turn-around / Skid detection ────────────────────
+  const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+
+  if (moveDir !== 0) {
+    const isFacingChange = p.grounded && moveDir !== p.facing;
+    const isSharpReverse =
+      p.grounded &&
+      Math.sign(p.vx) !== 0 &&
+      Math.sign(p.vx) !== moveDir &&
+      Math.abs(p.vx) > 95;
+
+    if (isSharpReverse || isFacingChange) {
+      const dur = isSharpReverse ? SKID_DURATION : TURN_DURATION;
+      p.skidTimer = dur;
+      p.skidMaxDuration = dur;
+      world.events.push({ type: 'skid', x: p.x + p.w / 2, y: p.y + p.h });
+      spawnParticle(world.particles, {
+        x: p.x + p.w / 2,
+        y: p.y + p.h - 2,
+        vx: -moveDir * (isSharpReverse ? 68 : 35) + (Math.random() - 0.5) * 24,
+        vy: -30 - Math.random() * 22,
+        size: isSharpReverse ? 6.5 : 4.5,
+        color: '#f5f0e1',
+        maxLife: isSharpReverse ? 0.28 : 0.18,
+        gravity: 90,
+        shape: 'circle',
+      });
+    }
+
+    p.facing = moveDir as 1 | -1;
+    const accel = p.grounded ? (isSharpReverse ? SKID_DECEL : GROUND_ACCEL) : AIR_ACCEL;
+    p.vx += moveDir * accel * dt;
+    if (p.vx > MAX_RUN_SPEED) p.vx = MAX_RUN_SPEED;
+    if (p.vx < -MAX_RUN_SPEED) p.vx = -MAX_RUN_SPEED;
+  } else {
+    const decel = p.grounded ? GROUND_DECEL : AIR_DECEL;
+    if (Math.abs(p.vx) <= decel * dt) {
+      p.vx = 0;
+    } else {
+      p.vx -= Math.sign(p.vx) * decel * dt;
+    }
+  }
+
+  if (p.skidTimer > 0) {
+    p.skidTimer = Math.max(0, p.skidTimer - dt);
+  }
+
+  // ── Coyote Time & Jump Buffering ──────────────────────────────────────────
+  if (p.grounded) {
+    p.coyoteTimer = COYOTE_TIME;
+    p.jumpsRemaining = 2;
+    p.justUsedDoubleJump = false;
+  } else {
+    p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+  }
+
+  if (input.jumpJustPressed) {
+    p.jumpBufferTimer = JUMP_BUFFER_TIME;
+  } else {
+    p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+  }
+
+  if (p.jumpBufferTimer > 0) {
+    if (p.coyoteTimer > 0) {
+      // First jump (ground or coyote time)
+      p.vy = JUMP_VY;
+      p.grounded = false;
+      p.onPlatformId = null;
+      p.coyoteTimer = 0;
+      p.jumpBufferTimer = 0;
+      p.jumpsRemaining = 1;
+      p.justUsedDoubleJump = false;
+      p.skidTimer = 0;
+      p.animTime = 0;
+      p.squashX = 0.82;
+      p.squashY = 1.22;
+      world.events.push({ type: 'jump', x: p.x + p.w / 2, y: p.y + p.h });
+      spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h, 5, '#fef3c7', 95, 180, 4);
+    } else if (p.jumpsRemaining > 0) {
+      // Double jump in mid-air!
+      p.vy = DOUBLE_JUMP_VY;
+      p.jumpBufferTimer = 0;
+      p.jumpsRemaining -= 1;
+      p.justUsedDoubleJump = true;
+      p.skidTimer = 0;
+      p.animTime = 0;
+      p.squashX = 0.78;
+      p.squashY = 1.28;
+      world.events.push({ type: 'doubleJump', x: p.x + p.w / 2, y: p.y + p.h });
+      spawnParticle(world.particles, {
+        x: p.x + p.w / 2,
+        y: p.y + p.h,
+        vx: 0,
+        vy: 15,
+        size: 16,
+        color: '#ffffff',
+        maxLife: 0.28,
+        gravity: 0,
+        shape: 'ring',
+      });
+      spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h, 7, '#e0f2fe', 120, 120, 4);
+    }
+  }
+
+  // Variable jump height cut when jump key is released early while rising
+  if (!input.jumpHeld && p.prevJumpHeld && p.vy < -120) {
+    p.vy *= JUMP_CUT_MULT;
+  }
+  p.prevJumpHeld = input.jumpHeld;
+
+  // ── Gravity (heavier when falling) ────────────────────────────────────────
+  const gravity = p.vy < 0 ? GRAVITY_UP : GRAVITY_DOWN;
+  p.vy = Math.min(MAX_FALL_SPEED, p.vy + gravity * dt);
+
+  // ── Update crumbling tiles ────────────────────────────────────────────────
+  for (const t of level.tiles) {
+    if (t.hitBump > 0) t.hitBump = Math.max(0, t.hitBump - dt * 5);
+    if (t.kind === 'crumble') {
+      if (t.crumbleState === 'shaking') {
+        t.crumbleTimer -= dt;
+        if (t.crumbleTimer <= 0) {
+          t.crumbleState = 'falling';
+          t.solid = false;
+          t.vy = 60;
+          spawnBurst(world.particles, t.x + t.w / 2, t.y + t.h / 2, 7, '#b45309', 110, 480, 5);
+        }
+      } else if (t.crumbleState === 'falling') {
+        t.vy += 1200 * dt;
+        t.y += t.vy * dt;
+        if (t.y > level.height + 120) {
+          t.crumbleState = 'gone';
+        }
+      }
+    }
+  }
+
+  // ── Horizontal Collision ──────────────────────────────────────────────────
+  p.x += p.vx * dt;
+  if (p.x < 4) {
+    p.x = 4;
+    p.vx = 0;
+  }
+  if (p.x + p.w > level.width - 4) {
+    p.x = level.width - 4 - p.w;
+    p.vx = 0;
+  }
+
+  for (const t of level.tiles) {
+    if (!t.solid) continue;
+    if (rectsOverlap(p.x, p.y, p.w, p.h, t.x, t.y, t.w, t.h)) {
+      if (p.vx > 0) {
+        p.x = t.x - p.w;
+      } else if (p.vx < 0) {
+        p.x = t.x + t.w;
+      }
+      p.vx = 0;
+    }
+  }
+
+  // ── Vertical Collision ────────────────────────────────────────────────────
+  const wasGrounded = p.grounded;
+  const prevBottom = p.y + p.h;
+  p.y += p.vy * dt;
+  p.grounded = false;
+  p.onPlatformId = null;
+
+  for (const t of level.tiles) {
+    if (t.kind === 'invisible' && !t.revealed) {
+      // Classic Kaizo trap: only blocks you when jumping UP from underneath!
+      if (p.vy < 0 && rectsOverlap(p.x, p.y, p.w, p.h, t.x, t.y, t.w, t.h)) {
+        const prevTop = p.y - p.vy * dt;
+        if (prevTop >= t.y + t.h - 14) {
+          t.revealed = true;
+          t.solid = true;
+          t.hitBump = 1;
+          p.y = t.y + t.h;
+          p.vy = 45;
+          world.trapsTriggered += 1;
+          world.shakeTrauma = Math.max(world.shakeTrauma, 0.35);
+          world.events.push({ type: 'invisibleReveal', x: t.x + t.w / 2, y: t.y + t.h / 2 });
+          spawnBurst(world.particles, t.x + t.w / 2, t.y + t.h / 2, 10, '#fcd34d', 140, 380, 5);
+          world.floatingTexts.push({
+            x: t.x + t.w / 2,
+            y: t.y - 12,
+            text: 'Surprise !',
+            color: '#fff',
+            life: 0.9,
+            maxLife: 0.9,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (!t.solid) continue;
+    if (rectsOverlap(p.x, p.y, p.w, p.h, t.x, t.y, t.w, t.h)) {
+      if (p.vy > 0) {
+        p.y = t.y - p.h;
+        p.vy = 0;
+        p.grounded = true;
+        if (t.kind === 'crumble' && t.crumbleState === 'idle') {
+          t.crumbleState = 'shaking';
+          t.crumbleTimer = 0.19;
+          world.trapsTriggered += 1;
+          world.events.push({ type: 'crumbleStart', x: t.x + t.w / 2, y: t.y });
+        }
+      } else if (p.vy < 0) {
+        p.y = t.y + t.h;
+        p.vy = 20;
+        t.hitBump = 1;
+        if (t.kind === 'question') {
+          t.kind = 'used';
+          world.events.push({ type: 'bonk', x: t.x + t.w / 2, y: t.y });
+        } else {
+          world.events.push({ type: 'bonk', x: t.x + t.w / 2, y: t.y });
+        }
+      }
+    }
+  }
+
+  // One-way collision with moving platforms
+  if (p.vy >= 0) {
+    for (const plat of level.platforms) {
+      const withinX = p.x + p.w > plat.x + 2 && p.x < plat.x + plat.w - 2;
+      const crossedTop = prevBottom <= plat.y + 10 && p.y + p.h >= plat.y;
+      if (withinX && crossedTop) {
+        p.y = plat.y - p.h;
+        p.vy = 0;
+        p.grounded = true;
+        p.onPlatformId = plat.id;
+      }
+    }
+  }
+
+  // Landing feedback
+  if (p.grounded && !wasGrounded) {
+    p.squashX = 1.2;
+    p.squashY = 0.8;
+    world.events.push({ type: 'land', x: p.x + p.w / 2, y: p.y + p.h });
+    spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h, 4, '#f5f0e1', 70, 160, 3.5);
+  }
+
+  // Track distance traveled for crisp run cycle sync & idle breathing clock
+  if (p.grounded && Math.abs(p.vx) > 10) {
+    p.runDist += Math.abs(p.vx) * dt;
+    p.idleTime = 0;
+  } else if (p.grounded && p.skidTimer <= 0 && moveDir === 0) {
+    p.idleTime += dt;
+  } else {
+    p.idleTime = 0;
+  }
+
+  // Determine character animation action (16-frame 4-action contract)
+  if (!p.grounded) {
+    p.action = p.justUsedDoubleJump ? 'doubleJump' : 'jump';
+  } else if (p.skidTimer > 0) {
+    p.action = 'turn';
+  } else {
+    p.action = 'run';
+  }
+
+  // ── Pit death check ───────────────────────────────────────────────────────
+  if (p.y > level.height + 56) {
+    killPlayer(world, p.x + p.w / 2, level.height - 20);
+    return;
+  }
+
+  // ── Coins & Fake Trap Bonuses ─────────────────────────────────────────────
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    const dx = p.x + p.w / 2 - c.x;
+    const dy = p.y + p.h / 2 - c.y;
+    const hitR = c.r + 14;
+    if (dx * dx + dy * dy <= hitR * hitR) {
+      c.collected = true;
+      world.coinsCollected += 1;
+      if (c.kind === 'mercy') {
+        world.mercyBonus += 1;
+        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 16,
+          text: '-1 Mort !',
+          color: '#6ee7b7',
+          life: 1.3,
+          maxLife: 1.3,
+        });
+      } else if (c.kind === 'trap') {
+        world.events.push({ type: 'trapCoin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 10, '#f59e0b', 140, 220, 4.5);
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 16,
+          text: 'Piège !',
+          color: '#fb7185',
+          life: 1.0,
+          maxLife: 1.0,
+        });
+        for (const fb of level.fallingBlocks) {
+          if (fb.requireCoinId === c.id && fb.state === 'waiting') {
+            fb.state = 'rumbling';
+            fb.rumbleTimer = 0.14;
+            world.trapsTriggered += 1;
+            world.events.push({ type: 'blockRumble', x: fb.x + fb.w / 2, y: fb.y });
+          }
+        }
+      } else {
+        world.events.push({ type: 'coin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 8, '#fde047', 120, 200, 4);
+      }
+    }
+  }
+
+  // ── Proximity Hidden Spikes ───────────────────────────────────────────────
+  for (const s of level.spikes) {
+    if (!s.triggered) {
+      const dx = Math.abs(p.x + p.w / 2 - (s.x + s.w / 2));
+      const dy = Math.abs(p.y + p.h / 2 - (s.y + s.h / 2));
+      if (dx < s.triggerRadiusX && dy < s.triggerRadiusY) {
+        s.triggered = true;
+        world.trapsTriggered += 1;
+        world.events.push({ type: 'spikePop', x: s.x + s.w / 2, y: s.y });
+      }
+    }
+    if (s.triggered && s.extendProgress < 1) {
+      s.extendProgress = Math.min(1, s.extendProgress + dt * 11);
+    }
+
+    // Active spike collision (slightly forgiving inset!)
+    if (s.extendProgress > 0.35) {
+      const visH = s.h * s.extendProgress;
+      const sx = s.x + 6;
+      const sw = s.w - 12;
+      const sy = s.dir === 'up' ? s.origY + s.h - visH + 5 : s.origY;
+      const sh = Math.max(4, visH - 6);
+      if (rectsOverlap(p.x, p.y, p.w, p.h, sx, sy, sw, sh)) {
+        killPlayer(world, s.x + s.w / 2, s.origY);
+        return;
+      }
+    }
+  }
+
+  // ── Falling Spiked Blocks ─────────────────────────────────────────────────
+  for (const fb of level.fallingBlocks) {
+    if (fb.state === 'waiting' && fb.requireCoinId === undefined) {
+      if (p.x + p.w / 2 >= fb.triggerX && p.x + p.w / 2 <= fb.triggerX + fb.triggerWidth) {
+        fb.state = 'rumbling';
+        fb.rumbleTimer = 0.16;
+        world.trapsTriggered += 1;
+        world.events.push({ type: 'blockRumble', x: fb.x + fb.w / 2, y: fb.y });
+      }
+    } else if (fb.state === 'rumbling') {
+      fb.rumbleTimer -= dt;
+      if (fb.rumbleTimer <= 0) {
+        fb.state = 'falling';
+        fb.vy = 140;
+      }
+    } else if (fb.state === 'falling') {
+      fb.vy += 1550 * dt;
+      fb.y += fb.vy * dt;
+      // Stop on solid ground tile
+      for (const t of level.tiles) {
+        if (!t.solid || t.kind === 'crumble') continue;
+        if (rectsOverlap(fb.x + 2, fb.y, fb.w - 4, fb.h, t.x, t.y, t.w, t.h)) {
+          fb.y = t.y - fb.h;
+          fb.state = 'landed';
+          fb.vy = 0;
+          world.shakeTrauma = Math.max(world.shakeTrauma, 0.45);
+          world.events.push({ type: 'blockLand', x: fb.x + fb.w / 2, y: fb.y + fb.h });
+          spawnBurst(world.particles, fb.x + fb.w / 2, fb.y + fb.h, 9, '#d6d3d1', 150, 420, 5);
+          break;
+        }
+      }
+    }
+
+    if (fb.state === 'falling' || fb.state === 'landed') {
+      const hitX = fb.x + 4;
+      const hitW = fb.w - 8;
+      const hitY = fb.y + 4;
+      const hitH = fb.h + (fb.spikedBottom ? 8 : -6);
+      if (rectsOverlap(p.x, p.y, p.w, p.h, hitX, hitY, hitW, hitH)) {
+        if (fb.state === 'falling' || (fb.spikedBottom && p.y > fb.y + fb.h - 14)) {
+          killPlayer(world, p.x + p.w / 2, p.y + p.h / 2);
+          return;
+        }
+        // Landed blocks act as harmless solid ledges from the sides/top!
+        if (p.vy > 0 && p.y + p.h <= fb.y + 18) {
+          p.y = fb.y - p.h;
+          p.vy = 0;
+          p.grounded = true;
+        }
+      }
+    }
+  }
+
+  // ── Checkpoint Flag ───────────────────────────────────────────────────────
+  if (!level.checkpoint.activated && Math.abs(p.x + p.w / 2 - level.checkpoint.x) < 36) {
+    level.checkpoint.activated = true;
+    world.checkpointReached = true;
+    world.events.push({ type: 'checkpoint', x: level.checkpoint.x, y: level.checkpoint.y - 60 });
+    spawnBurst(world.particles, level.checkpoint.x, level.checkpoint.y - 64, 14, '#38bdf8', 150, 180, 5);
+    world.floatingTexts.push({
+      x: level.checkpoint.x,
+      y: level.checkpoint.y - 96,
+      text: 'Checkpoint !',
+      color: '#bae6fd',
+      life: 1.4,
+      maxLife: 1.4,
+    });
+  }
+
+  // ── Goal Flagpole (Victory!) ──────────────────────────────────────────────
+  if (
+    !level.goal.reached &&
+    rectsOverlap(
+      p.x,
+      p.y,
+      p.w,
+      p.h,
+      level.goal.x - 18,
+      level.goal.y - level.goal.poleHeight,
+      36,
+      level.goal.poleHeight
+    )
+  ) {
+    level.goal.reached = true;
+    world.mode = 'victory';
+    if (world.bestTime === null || world.elapsedTime < world.bestTime) {
+      world.bestTime = world.elapsedTime;
+    }
+    world.events.push({ type: 'victory', x: level.goal.x, y: level.goal.y - 120 });
+    spawnBurst(world.particles, level.goal.x, level.goal.y - 150, 24, '#facc15', 240, 220, 6);
+    spawnBurst(world.particles, level.goal.x, level.goal.y - 120, 18, '#fb7185', 200, 220, 5);
+    return;
+  }
+
+  // ── Forced Auto-Scroll Chase Wall (Underground Levels 11–20) ──────────────
+  if (level.scrollSpeed > 0) {
+    if (world.scrollGraceTimer > 0) {
+      world.scrollGraceTimer = Math.max(0, world.scrollGraceTimer - dt);
+    } else {
+      world.chaseX += level.scrollSpeed * dt;
+    }
+
+    // Subtle tension embers along the approaching wall
+    if (Math.random() < dt * 10) {
+      spawnParticle(world.particles, {
+        x: world.chaseX + 4,
+        y: 80 + Math.random() * (level.height - 140),
+        vx: 45 + Math.random() * 55,
+        vy: -30 - Math.random() * 40,
+        size: 3.5 + Math.random() * 3,
+        color: Math.random() > 0.4 ? '#fb923c' : '#fde047',
+        maxLife: 0.55 + Math.random() * 0.35,
+        gravity: -40,
+        shape: 'circle',
+      });
+    }
+
+    // Caught by the scrolling death wall!
+    if (p.x + p.w * 0.45 <= world.chaseX) {
+      killPlayer(world, world.chaseX + 18, p.y + p.h / 2);
+      return;
+    }
+
+    // Never let the chase wall push off the left side of the viewport unfairly
+    const maxChaseX = level.goal.x - TILE_SIZE * 2;
+    if (world.chaseX > maxChaseX) {
+      world.chaseX = maxChaseX;
+    }
+  }
+
+  // ── Smooth Look-Ahead Camera (floored at chaseX on auto-scroll levels) ───
+  const lookAhead = p.facing * 90;
+  const targetCamX = p.x + lookAhead - viewportWidth * 0.36;
+  const minCamX = level.scrollSpeed > 0 ? Math.max(0, world.chaseX - 56) : 0;
+  const clampedTarget = Math.max(minCamX, Math.min(level.width - viewportWidth, targetCamX));
+  world.cameraX += (clampedTarget - world.cameraX) * Math.min(1, dt * 7.5);
+  if (level.scrollSpeed > 0 && world.cameraX < minCamX) {
+    world.cameraX = minCamX;
+  }
+}
