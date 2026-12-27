@@ -1,5 +1,7 @@
 import Peer, { DataConnection } from 'peerjs';
+import { DIFFICULTY_CONFIGS } from './level';
 import {
+  Difficulty,
   MpConnectionStatus,
   MpPlayerInfo,
   MpRole,
@@ -61,12 +63,19 @@ export type MpMessage =
       roster: MpPlayerInfo[];
       started: boolean;
       collisionsEnabled: boolean;
+      difficulty: Difficulty;
     }
   | { type: 'full'; reason: string }
   | { type: 'roster'; roster: MpPlayerInfo[] }
-  | { type: 'settings'; collisionsEnabled: boolean }
+  | { type: 'settings'; collisionsEnabled?: boolean; difficulty?: Difficulty }
   | { type: 'color'; playerId?: string; color: string; tintHex: string | null }
-  | { type: 'start'; levelIndex: number; startedAt: number; collisionsEnabled: boolean }
+  | {
+      type: 'start';
+      levelIndex: number;
+      startedAt: number;
+      collisionsEnabled: boolean;
+      difficulty: Difficulty;
+    }
   | { type: 'state'; state: RemotePlayerState }
   | { type: 'batch'; states: RemotePlayerState[] }
   | { type: 'event'; playerId: string; name: string; kind: 'death' | 'victory'; time?: number };
@@ -80,6 +89,7 @@ export interface MpSnapshot {
   localColor: string;
   localTintHex: string | null;
   collisionsEnabled: boolean;
+  difficulty: Difficulty;
   roster: MpPlayerInfo[];
   error: string | null;
   lastNotice: string | null;
@@ -89,7 +99,8 @@ export interface MpSnapshot {
 
 export interface MpCallbacks {
   onSnapshot: (snap: MpSnapshot) => void;
-  onStartLevel: (levelIndex: number) => void;
+  onStartLevel: (levelIndex: number, difficulty: Difficulty) => void;
+  onDifficultySync?: (difficulty: Difficulty) => void;
   onNotice?: (text: string) => void;
 }
 
@@ -286,6 +297,7 @@ export class MultiplayerClient {
   private localColor = PLAYER_COLORS[0];
   private localTintHex: string | null = null;
   private collisionsEnabled = false;
+  private difficulty: Difficulty = 'max';
   private currentLevelIndex = 0;
   private started = false;
   private error: string | null = null;
@@ -330,6 +342,7 @@ export class MultiplayerClient {
       localColor: this.localColor,
       localTintHex: this.localTintHex,
       collisionsEnabled: this.collisionsEnabled,
+      difficulty: this.difficulty,
       roster: this.roster.map((r) => ({ ...r })),
       error: this.error,
       lastNotice: this.lastNotice,
@@ -430,6 +443,20 @@ export class MultiplayerClient {
     }
   }
 
+  public setDifficulty(difficulty: Difficulty): void {
+    if (this.role !== 'host') {
+      this.difficulty = difficulty;
+      return;
+    }
+    this.difficulty = difficulty;
+    if (this.status === 'connected') {
+      this.broadcastControl({ type: 'settings', difficulty });
+      this.setNotice(`Difficulté du salon : ${DIFFICULTY_CONFIGS[difficulty].label} !`);
+    } else {
+      this.emitSnapshot();
+    }
+  }
+
   private emitSnapshot(): void {
     this.callbacks.onSnapshot(this.getSnapshot());
   }
@@ -453,7 +480,12 @@ export class MultiplayerClient {
   public hostRoom(
     playerName: string,
     levelIndex: number,
-    options?: { color?: string; tintHex?: string | null; collisionsEnabled?: boolean }
+    options?: {
+      color?: string;
+      tintHex?: string | null;
+      collisionsEnabled?: boolean;
+      difficulty?: Difficulty;
+    }
   ): void {
     this.leave();
     this.role = 'host';
@@ -464,6 +496,7 @@ export class MultiplayerClient {
     this.localColor = options?.color ?? this.localColor ?? PLAYER_COLORS[0];
     this.localTintHex = options?.tintHex !== undefined ? options.tintHex : this.localTintHex;
     this.collisionsEnabled = options?.collisionsEnabled ?? this.collisionsEnabled;
+    this.difficulty = options?.difficulty ?? this.difficulty;
     this.currentLevelIndex = levelIndex;
     this.started = false;
     this.error = null;
@@ -643,6 +676,7 @@ export class MultiplayerClient {
         roster: this.roster,
         started: this.started,
         collisionsEnabled: this.collisionsEnabled,
+        difficulty: this.difficulty,
       };
       conn.send(welcome);
       this.broadcastRoster();
@@ -887,22 +921,37 @@ export class MultiplayerClient {
       this.roomCode = msg.roomCode;
       this.currentLevelIndex = msg.levelIndex;
       this.collisionsEnabled = msg.collisionsEnabled;
+      this.difficulty = msg.difficulty;
       this.roster = msg.roster;
       this.error = null;
-      this.setNotice(`Connecté au salon ${msg.roomCode} !`);
+      this.callbacks.onDifficultySync?.(msg.difficulty);
+      this.setNotice(`Connecté au salon ${msg.roomCode} (${DIFFICULTY_CONFIGS[msg.difficulty].label}) !`);
       if (msg.started) {
-        this.callbacks.onStartLevel(msg.levelIndex);
+        this.callbacks.onStartLevel(msg.levelIndex, msg.difficulty);
       }
       return;
     }
 
     if (msg.type === 'settings') {
-      this.collisionsEnabled = msg.collisionsEnabled;
-      this.setNotice(
-        msg.collisionsEnabled
-          ? 'L’hôte a activé les collisions entre joueurs !'
-          : 'L’hôte a désactivé les collisions (mode fantôme).'
-      );
+      const notices: string[] = [];
+      if (msg.collisionsEnabled !== undefined) {
+        this.collisionsEnabled = msg.collisionsEnabled;
+        notices.push(
+          msg.collisionsEnabled
+            ? 'Collisions activées !'
+            : 'Mode fantôme (sans collisions).'
+        );
+      }
+      if (msg.difficulty !== undefined) {
+        this.difficulty = msg.difficulty;
+        this.callbacks.onDifficultySync?.(msg.difficulty);
+        notices.push(`Difficulté : ${DIFFICULTY_CONFIGS[msg.difficulty].label}.`);
+      }
+      if (notices.length > 0) {
+        this.setNotice(`L’hôte : ${notices.join(' ')}`);
+      } else {
+        this.emitSnapshot();
+      }
       return;
     }
 
@@ -915,10 +964,14 @@ export class MultiplayerClient {
     if (msg.type === 'start') {
       this.currentLevelIndex = msg.levelIndex;
       this.collisionsEnabled = msg.collisionsEnabled;
+      this.difficulty = msg.difficulty;
       this.remoteStates.clear();
       this.interpStates.clear();
-      this.callbacks.onStartLevel(msg.levelIndex);
-      this.setNotice(`Départ sur le niveau ${msg.levelIndex + 1} !`);
+      this.callbacks.onDifficultySync?.(msg.difficulty);
+      this.callbacks.onStartLevel(msg.levelIndex, msg.difficulty);
+      this.setNotice(
+        `Départ niv. ${msg.levelIndex + 1} (${DIFFICULTY_CONFIGS[msg.difficulty].label}) !`
+      );
       return;
     }
 
@@ -943,6 +996,7 @@ export class MultiplayerClient {
       levelIndex,
       startedAt: Date.now(),
       collisionsEnabled: this.collisionsEnabled,
+      difficulty: this.difficulty,
     });
     this.broadcastRoster();
     this.emitSnapshot();

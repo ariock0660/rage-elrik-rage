@@ -135,6 +135,7 @@ function makeInitialMpSnapshot(): MpSnapshot {
     localColor: PLAYER_COLORS[0],
     localTintHex: null,
     collisionsEnabled: false,
+    difficulty: 'max',
     roster: [],
     error: null,
     lastNotice: null,
@@ -344,14 +345,16 @@ export default function App() {
     [bestTimes, pushHudSnapshot]
   );
 
-  const handleDifficultyChange = useCallback(
-    (next: Difficulty) => {
+  const applyDifficultyLocal = useCallback(
+    (next: Difficulty, persist: boolean) => {
       setDifficulty(next);
       difficultyRef.current = next;
-      try {
-        localStorage.setItem(DIFFICULTY_KEY, next);
-      } catch {
-        // ignore storage errors
+      if (persist) {
+        try {
+          localStorage.setItem(DIFFICULTY_KEY, next);
+        } catch {
+          // ignore storage errors
+        }
       }
       const w = worldRef.current;
       const prevMode = w.mode;
@@ -365,6 +368,21 @@ export default function App() {
       pushHudSnapshot();
     },
     [bestTimes, pushHudSnapshot]
+  );
+
+  const applyDifficultyLocalRef = useRef(applyDifficultyLocal);
+  applyDifficultyLocalRef.current = applyDifficultyLocal;
+
+  const handleDifficultyChange = useCallback(
+    (next: Difficulty) => {
+      // Connected guests follow the host's difficulty
+      if (mpRef.current?.getRole() === 'guest' && mpRef.current.isConnected()) {
+        return;
+      }
+      applyDifficultyLocal(next, true);
+      mpRef.current?.setDifficulty(next);
+    },
+    [applyDifficultyLocal]
   );
 
   const selectLevelRef = useRef(selectLevel);
@@ -394,14 +412,19 @@ export default function App() {
 
     const client = new MultiplayerClient({
       onSnapshot: (snap) => setMpSnap(snap),
-      onStartLevel: (levelIndex) => {
+      onStartLevel: (levelIndex, roomDifficulty) => {
+        applyDifficultyLocalRef.current(roomDifficulty, false);
         selectLevelRef.current(levelIndex, true, false);
+      },
+      onDifficultySync: (roomDifficulty) => {
+        applyDifficultyLocalRef.current(roomDifficulty, false);
       },
       onNotice: showToast,
     });
     mpRef.current = client;
     const savedOutfit = outfitRef.current;
     client.setLocalColor(savedOutfit.hex, savedOutfit.tintHex);
+    client.setDifficulty(difficultyRef.current);
     setMpSnap(client.getSnapshot());
 
     const inviteCode = parseRoomCodeFromUrl(window.location.search, window.location.hash);
@@ -447,6 +470,7 @@ export default function App() {
       color: opt.hex,
       tintHex: opt.tintHex,
       collisionsEnabled: mpCollisionsPrefRef.current,
+      difficulty: difficultyRef.current,
     });
   }, []);
 
@@ -1600,6 +1624,8 @@ export default function App() {
         onOutfitChange={handleOutfitChange}
         collisionsEnabled={mpCollisionsPref}
         onCollisionsChange={handleCollisionsChange}
+        difficulty={difficulty}
+        onDifficultyChange={handleDifficultyChange}
         initialJoinCode={initialJoinCode}
         currentLevel={hud.levelIndex}
         onHostRoom={handleHostRoom}

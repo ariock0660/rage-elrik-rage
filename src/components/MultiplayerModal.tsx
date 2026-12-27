@@ -12,7 +12,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { LEVEL_METAS } from '../game/level';
+import { DIFFICULTY_CONFIGS, LEVEL_METAS, getEffectiveSpeed } from '../game/level';
 import {
   MAX_PLAYERS,
   MpSnapshot,
@@ -20,7 +20,8 @@ import {
   buildInviteUrl,
   normalizeRoomCode,
 } from '../game/multiplayer';
-import { OutfitColorOption } from '../game/types';
+import { Difficulty, OutfitColorOption } from '../game/types';
+import { DifficultySelector } from './DifficultySelector';
 import { OutfitColorPicker } from './OutfitColorPicker';
 
 interface MultiplayerModalProps {
@@ -33,6 +34,8 @@ interface MultiplayerModalProps {
   onOutfitChange: (option: OutfitColorOption) => void;
   collisionsEnabled: boolean;
   onCollisionsChange: (enabled: boolean) => void;
+  difficulty: Difficulty;
+  onDifficultyChange: (difficulty: Difficulty) => void;
   initialJoinCode?: string;
   currentLevel: number;
   onHostRoom: (name: string, levelIndex: number) => void;
@@ -51,6 +54,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onOutfitChange,
   collisionsEnabled,
   onCollisionsChange,
+  difficulty,
+  onDifficultyChange,
   initialJoinCode = '',
   currentLevel,
   onHostRoom,
@@ -192,33 +197,42 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               />
             </div>
 
-            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/25 p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
-              <div className="flex flex-col items-center sm:items-end gap-1">
-                <div className="text-[11px] font-bold text-[#5c4835]">Mode (Hôte)</div>
-                <button
-                  type="button"
-                  data-testid="mp-collisions-toggle"
-                  aria-pressed={collisionsEnabled}
-                  onClick={() => onCollisionsChange(!collisionsEnabled)}
-                  className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                    collisionsEnabled
-                      ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
-                      : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
-                  }`}
-                >
-                  {collisionsEnabled ? (
-                    <>
-                      <Shield className="w-3.5 h-3.5" />
-                      Avec collisions
-                    </>
-                  ) : (
-                    <>
-                      <ShieldOff className="w-3.5 h-3.5" />
-                      Sans collisions
-                    </>
-                  )}
-                </button>
+            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/25 p-3 space-y-3">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
+                <div className="flex flex-col items-center sm:items-end gap-1">
+                  <div className="text-[11px] font-bold text-[#5c4835]">Mode (Hôte)</div>
+                  <button
+                    type="button"
+                    data-testid="mp-collisions-toggle"
+                    aria-pressed={collisionsEnabled}
+                    onClick={() => onCollisionsChange(!collisionsEnabled)}
+                    className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                      collisionsEnabled
+                        ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
+                        : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
+                    }`}
+                  >
+                    {collisionsEnabled ? (
+                      <>
+                        <Shield className="w-3.5 h-3.5" />
+                        Avec collisions
+                      </>
+                    ) : (
+                      <>
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        Sans collisions
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="pt-2.5 border-t border-[#2b2118]/15 flex justify-center">
+                <DifficultySelector
+                  value={difficulty}
+                  onChange={onDifficultyChange}
+                  variant="onLight"
+                />
               </div>
             </div>
 
@@ -380,54 +394,74 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </div>
             </div>
 
-            {/* Outfit color & Collisions mode live controls */}
-            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
-              {isHost ? (
-                <button
-                  type="button"
-                  data-testid="mp-collisions-toggle"
-                  aria-pressed={snapshot.collisionsEnabled}
-                  onClick={() => onCollisionsChange(!snapshot.collisionsEnabled)}
-                  className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
-                    snapshot.collisionsEnabled
-                      ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
-                      : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
-                  }`}
-                >
-                  {snapshot.collisionsEnabled ? (
-                    <>
-                      <Shield className="w-3.5 h-3.5" />
-                      Avec collisions
-                    </>
-                  ) : (
-                    <>
-                      <ShieldOff className="w-3.5 h-3.5" />
-                      Sans collisions
-                    </>
-                  )}
-                </button>
-              ) : (
-                <div
-                  className={`px-2.5 py-1 rounded-lg border-2 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 ${
-                    snapshot.collisionsEnabled
-                      ? 'bg-[#ffedd5] border-[#ea580c] text-[#9a3412]'
-                      : 'bg-white border-[#2b2118]/25 text-[#475569]'
-                  }`}
-                >
-                  {snapshot.collisionsEnabled ? (
-                    <>
-                      <Shield className="w-3.5 h-3.5" />
-                      Collisions : ON
-                    </>
-                  ) : (
-                    <>
-                      <ShieldOff className="w-3.5 h-3.5" />
-                      Sans collisions
-                    </>
-                  )}
-                </div>
-              )}
+            {/* Outfit color, Collisions mode & Difficulty live controls */}
+            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-3 space-y-3">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
+                {isHost ? (
+                  <button
+                    type="button"
+                    data-testid="mp-collisions-toggle"
+                    aria-pressed={snapshot.collisionsEnabled}
+                    onClick={() => onCollisionsChange(!snapshot.collisionsEnabled)}
+                    className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                      snapshot.collisionsEnabled
+                        ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
+                        : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
+                    }`}
+                  >
+                    {snapshot.collisionsEnabled ? (
+                      <>
+                        <Shield className="w-3.5 h-3.5" />
+                        Avec collisions
+                      </>
+                    ) : (
+                      <>
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        Sans collisions
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div
+                    className={`px-2.5 py-1 rounded-lg border-2 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                      snapshot.collisionsEnabled
+                        ? 'bg-[#ffedd5] border-[#ea580c] text-[#9a3412]'
+                        : 'bg-white border-[#2b2118]/25 text-[#475569]'
+                    }`}
+                  >
+                    {snapshot.collisionsEnabled ? (
+                      <>
+                        <Shield className="w-3.5 h-3.5" />
+                        Collisions : ON
+                      </>
+                    ) : (
+                      <>
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        Sans collisions
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2.5 border-t border-[#2b2118]/15 flex justify-center">
+                {isHost ? (
+                  <DifficultySelector
+                    value={snapshot.difficulty}
+                    onChange={onDifficultyChange}
+                    variant="onLight"
+                  />
+                ) : (
+                  <div className="px-3 py-1 rounded-lg bg-white border-2 border-[#2b2118]/25 text-xs font-bold text-[#2b2118]">
+                    Difficulté du salon :{' '}
+                    <span className="text-[#b91c1c]">
+                      {DIFFICULTY_CONFIGS[snapshot.difficulty].label}
+                    </span>{' '}
+                    ({DIFFICULTY_CONFIGS[snapshot.difficulty].shortDesc})
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Host launch controls vs Guest waiting hint */}
@@ -450,9 +484,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                       <option key={m.index} value={m.index}>
                         {m.index + 1}. {m.name} (
                         {m.freefall
-                          ? `Chute libre ${m.fallSpeed} px/s`
+                          ? `Chute libre ${getEffectiveSpeed(m.fallSpeed ?? 0, snapshot.difficulty, 'fall')} px/s`
                           : m.underground
-                          ? `Sous-sol ${m.scrollSpeed} px/s`
+                          ? `Sous-sol ${getEffectiveSpeed(m.scrollSpeed ?? 0, snapshot.difficulty, 'scroll')} px/s`
                           : m.difficulty}
                         )
                       </option>
