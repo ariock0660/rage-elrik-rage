@@ -3,7 +3,10 @@ import {
   Coin,
   FallingBlock,
   MovingPlatform,
+  PLAYER_HITBOX_H,
+  PLAYER_HITBOX_W,
   PLAYER_VISUAL_H,
+  RemotePlayerState,
   Spike,
   SpritesheetConfig,
   TILE_SIZE,
@@ -16,6 +19,7 @@ export interface RenderResources {
   valkyrie: ActionFrames | null;
   custom: ActionFrames | null;
   spriteConfig: SpritesheetConfig;
+  remotePlayers?: RemotePlayerState[];
 }
 
 function drawClouds(ctx: CanvasRenderingContext2D, camX: number, viewW: number, time: number): void {
@@ -859,6 +863,123 @@ function drawPlayer(
   ctx.restore();
 }
 
+function drawRemotePlayer(
+  ctx: CanvasRenderingContext2D,
+  rp: RemotePlayerState,
+  resources: RenderResources
+): void {
+  const footX = rp.x + PLAYER_HITBOX_W / 2;
+  const footY = rp.y + PLAYER_HITBOX_H;
+
+  const { spriteConfig, valkyrie, custom } = resources;
+  let activeFrames: ActionFrames | null = null;
+  if (spriteConfig.mode === 'custom' && custom) {
+    activeFrames = custom;
+  } else if (spriteConfig.mode === 'valkyrie' && valkyrie) {
+    activeFrames = valkyrie;
+  }
+
+  const isIdle = !rp.dead && rp.grounded && rp.action !== 'turn' && Math.abs(rp.vx) < 12;
+  let frameIdx = 0;
+  let drawAction = rp.action;
+  const speedRatio = Math.min(1, Math.abs(rp.vx) / 280);
+
+  if (isIdle) {
+    if (spriteConfig.mode === 'valkyrie' && activeFrames) {
+      drawAction = 'turn';
+      const glancePhase = rp.idleTime % 3.6;
+      frameIdx = glancePhase > 2.6 && glancePhase < 3.2 ? 6 : 7;
+    } else {
+      frameIdx = 0;
+    }
+  } else if (rp.action === 'run') {
+    frameIdx = Math.floor((rp.runDist / 26) * (0.8 + speedRatio * 0.2));
+  } else if (rp.action === 'jump') {
+    frameIdx = rp.vy < -160 ? 2 : rp.vy < 120 ? 4 : 6;
+  } else if (rp.action === 'doubleJump') {
+    frameIdx = Math.floor(rp.animTime * 14);
+  } else if (rp.action === 'turn' && activeFrames) {
+    const prog = Math.max(
+      0,
+      Math.min(0.999, 1 - rp.skidTimer / Math.max(0.01, rp.skidMaxDuration))
+    );
+    frameIdx = Math.floor(prog * activeFrames.turn.length);
+  } else if (rp.action === 'turn') {
+    frameIdx = Math.floor(rp.animTime * 16);
+  }
+
+  ctx.save();
+  ctx.translate(footX, footY);
+
+  // Colored ground ring so remote friends are distinct from local player
+  if (rp.grounded && !rp.dead) {
+    ctx.strokeStyle = rp.color;
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 18, 5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.globalAlpha = rp.dead ? 0.45 : 0.78;
+  if (rp.dead) {
+    ctx.translate(0, -PLAYER_VISUAL_H * 0.45);
+    ctx.rotate(rp.deathRot);
+    ctx.translate(0, PLAYER_VISUAL_H * 0.45);
+  }
+  ctx.scale(rp.facing, 1);
+
+  if (activeFrames) {
+    const list = activeFrames[drawAction];
+    const frame = list[((frameIdx % list.length) + list.length) % list.length];
+    const targetH = PLAYER_VISUAL_H + 6;
+    const sc = targetH / Math.max(1, frame.trimH);
+    const dw = frame.trimW * sc;
+    const dh = frame.trimH * sc;
+    ctx.drawImage(
+      frame.canvas,
+      frame.trimX,
+      frame.trimY,
+      frame.trimW,
+      frame.trimH,
+      -dw / 2,
+      -dh,
+      dw,
+      dh
+    );
+  } else {
+    drawPlaceholderCharacter(
+      ctx,
+      rp.action,
+      frameIdx,
+      PLAYER_VISUAL_H,
+      isIdle ? rp.idleTime : undefined
+    );
+  }
+  ctx.restore();
+
+  // Floating player name badge above head
+  const label = rp.finished ? `★ ${rp.name}` : rp.name;
+  ctx.font = '700 12px Fredoka, sans-serif';
+  const tw = Math.max(40, ctx.measureText(label).width + 12);
+  ctx.globalAlpha = 0.94;
+  ctx.fillStyle = 'rgba(24,24,34,0.82)';
+  ctx.beginPath();
+  ctx.roundRect(-tw / 2, -PLAYER_VISUAL_H - 26, tw, 18, 6);
+  ctx.fill();
+  ctx.strokeStyle = rp.color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = rp.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, -PLAYER_VISUAL_H - 17);
+
+  ctx.restore();
+}
+
 export function renderWorld(
   ctx: CanvasRenderingContext2D,
   world: WorldState,
@@ -969,6 +1090,16 @@ export function renderWorld(
     drawCoin(ctx, c, time);
   }
 
+  // Remote P2P friends on the same level (drawn behind local player)
+  const remotes = resources.remotePlayers;
+  if (remotes && remotes.length > 0) {
+    for (const rp of remotes) {
+      if (rp.levelIndex !== level.index) continue;
+      if (rp.x + 80 < minVisX || rp.x - 80 > maxVisX) continue;
+      drawRemotePlayer(ctx, rp, resources);
+    }
+  }
+
   // Player character
   drawPlayer(ctx, world, resources);
 
@@ -1020,5 +1151,53 @@ export function renderWorld(
   }
 
   ctx.restore();
+
+  // Compact off-screen directional edge markers for P2P friends
+  if (remotes && remotes.length > 0) {
+    let leftIdx = 0;
+    let rightIdx = 0;
+    for (const rp of remotes) {
+      if (rp.levelIndex !== level.index) continue;
+      const sx = rp.x - world.cameraX;
+      if (sx < 0) {
+        const ey = 128 + leftIdx * 26;
+        leftIdx++;
+        const text = `◄ ${rp.name} ${rp.progressPct}%`;
+        ctx.save();
+        ctx.font = '700 12px Fredoka, sans-serif';
+        const w = ctx.measureText(text).width + 14;
+        ctx.fillStyle = 'rgba(24,24,34,0.82)';
+        ctx.beginPath();
+        ctx.roundRect(10, ey, w, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = rp.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = rp.color;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 17, ey + 10);
+        ctx.restore();
+      } else if (sx > worldViewW) {
+        const ey = 128 + rightIdx * 26;
+        rightIdx++;
+        const text = `${rp.name} ${rp.progressPct}% ►`;
+        ctx.save();
+        ctx.font = '700 12px Fredoka, sans-serif';
+        const w = ctx.measureText(text).width + 14;
+        ctx.fillStyle = 'rgba(24,24,34,0.82)';
+        ctx.beginPath();
+        ctx.roundRect(worldViewW - w - 10, ey, w, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = rp.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = rp.color;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, worldViewW - w - 3, ey + 10);
+        ctx.restore();
+      }
+    }
+  }
+
   ctx.restore();
 }

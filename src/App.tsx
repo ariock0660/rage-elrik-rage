@@ -11,11 +11,13 @@ import {
   RotateCcw,
   Skull,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { GamepadModal } from './components/GamepadModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { SpritesheetPanel } from './components/SpritesheetPanel';
 import { SoundEngine } from './game/audio';
 import {
@@ -27,6 +29,15 @@ import {
   mapGamepadState,
 } from './game/gamepad';
 import { LEVEL_COUNT } from './game/level';
+import {
+  MAX_PLAYERS,
+  MpSnapshot,
+  MultiplayerClient,
+  PLAYER_COLORS,
+  isGitHubPagesHost,
+  isMultiplayerAutoEnabled,
+  parseRoomCodeFromUrl,
+} from './game/multiplayer';
 import {
   createInitialWorld,
   getHudSnapshot,
@@ -53,6 +64,34 @@ import {
 const PROGRESS_KEY = 'rage_elrik_rage_progress_v1';
 const SPRITE_CFG_KEY = 'rage_elrik_rage_sprite_cfg';
 const GAMEPAD_CFG_KEY = 'rage_elrik_rage_gamepad_cfg';
+const MP_NAME_KEY = 'rage_elrik_rage_mp_name_v1';
+
+function loadMpName(): string {
+  try {
+    return localStorage.getItem(MP_NAME_KEY) || 'Elrik';
+  } catch {
+    return 'Elrik';
+  }
+}
+
+function makeInitialMpSnapshot(): MpSnapshot {
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const hash = typeof window !== 'undefined' ? window.location.hash : '';
+  return {
+    role: 'none',
+    status: 'idle',
+    roomCode: '',
+    localId: 'local',
+    localName: loadMpName(),
+    localColor: PLAYER_COLORS[0],
+    roster: [],
+    error: null,
+    lastNotice: null,
+    isGitHubPages: isGitHubPagesHost(host),
+    autoActivated: isMultiplayerAutoEnabled(host, search, hash),
+  };
+}
 
 interface SavedProgress {
   completedLevels: number[];
@@ -163,8 +202,16 @@ export default function App() {
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [gamepadOpen, setGamepadOpen] = useState(false);
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpName, setMpName] = useState<string>(loadMpName);
+  const [initialJoinCode, setInitialJoinCode] = useState<string>('');
+  const [mpSnap, setMpSnap] = useState<MpSnapshot>(makeInitialMpSnapshot);
+  const [mpToast, setMpToast] = useState<string | null>(null);
+  const mpRef = useRef<MultiplayerClient | null>(null);
+  const mpToastTimerRef = useRef<number | null>(null);
+
   const anyOverlayOpenRef = useRef(false);
-  anyOverlayOpenRef.current = spritePanelOpen || levelsOpen || gamepadOpen;
+  anyOverlayOpenRef.current = spritePanelOpen || levelsOpen || gamepadOpen || mpOpen;
   const gamepadOpenRef = useRef(false);
   gamepadOpenRef.current = gamepadOpen;
 
@@ -283,7 +330,7 @@ export default function App() {
   }, []);
 
   const selectLevel = useCallback(
-    (idx: number, startPlaying = true) => {
+    (idx: number, startPlaying = true, broadcastIfHost = true) => {
       audioRef.current.unlock();
       keysRef.current.clear();
       jumpQueuedRef.current = false;
@@ -291,10 +338,83 @@ export default function App() {
       const best = bestTimes[safeIdx] ?? null;
       loadLevelIntoWorld(worldRef.current, safeIdx, best, startPlaying);
       setLevelsOpen(false);
+      setMpOpen(false);
       pushHudSnapshot();
+      if (broadcastIfHost && mpRef.current?.getRole() === 'host' && mpRef.current.isConnected()) {
+        mpRef.current.startLevel(safeIdx);
+      }
     },
     [bestTimes, pushHudSnapshot]
   );
+
+  const selectLevelRef = useRef(selectLevel);
+  selectLevelRef.current = selectLevel;
+
+  // Save player name for multiplayer lobby
+  const handleMpNameChange = useCallback((name: string) => {
+    setMpName(name);
+    try {
+      localStorage.setItem(MP_NAME_KEY, name);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Initialize WebRTC PeerJS Multiplayer client & auto-open invite links
+  useEffect(() => {
+    const showToast = (text: string) => {
+      setMpToast(text);
+      if (mpToastTimerRef.current !== null) {
+        window.clearTimeout(mpToastTimerRef.current);
+      }
+      mpToastTimerRef.current = window.setTimeout(() => {
+        setMpToast(null);
+      }, 3600);
+    };
+
+    const client = new MultiplayerClient({
+      onSnapshot: (snap) => setMpSnap(snap),
+      onStartLevel: (levelIndex) => {
+        selectLevelRef.current(levelIndex, true, false);
+      },
+      onNotice: showToast,
+    });
+    mpRef.current = client;
+    setMpSnap(client.getSnapshot());
+
+    const inviteCode = parseRoomCodeFromUrl(window.location.search, window.location.hash);
+    if (inviteCode) {
+      setInitialJoinCode(inviteCode);
+      setMpOpen(true);
+    }
+
+    return () => {
+      if (mpToastTimerRef.current !== null) {
+        window.clearTimeout(mpToastTimerRef.current);
+      }
+      client.leave();
+      mpRef.current = null;
+    };
+  }, []);
+
+  const handleHostRoom = useCallback((name: string, levelIndex: number) => {
+    mpRef.current?.hostRoom(name, levelIndex);
+  }, []);
+
+  const handleJoinRoom = useCallback((code: string, name: string) => {
+    mpRef.current?.joinRoom(code, name);
+  }, []);
+
+  const handleStartRoom = useCallback(
+    (levelIndex: number) => {
+      selectLevel(levelIndex, true, true);
+    },
+    [selectLevel]
+  );
+
+  const handleLeaveRoom = useCallback(() => {
+    mpRef.current?.leave();
+  }, []);
 
   const startGame = useCallback(() => {
     audioRef.current.unlock();
@@ -401,6 +521,7 @@ export default function App() {
           setSpritePanelOpen(false);
           setLevelsOpen(false);
           setGamepadOpen(false);
+          setMpOpen(false);
           return;
         }
         togglePause();
@@ -598,12 +719,46 @@ export default function App() {
 
       if (!anyOverlayOpenRef.current) {
         const wasMode = world.mode;
+        const wasDeaths = world.deaths;
         stepWorld(world, input, rawDt, worldViewW);
         audioRef.current.playEvents(world.events);
         gamepadRef.current.playEventRumble(world.events);
+        if (world.deaths > wasDeaths) {
+          mpRef.current?.notifyEvent('death');
+        }
         if (wasMode === 'playing' && world.mode === 'victory') {
           recordVictoryRef.current(world.levelIndex, world.elapsedTime);
+          mpRef.current?.notifyEvent('victory', world.elapsedTime);
         }
+      }
+
+      if (world.mode === 'playing' || world.mode === 'victory') {
+        const span = Math.max(1, world.level.goal.x - world.level.spawnX);
+        const progressPct =
+          world.mode === 'victory'
+            ? 100
+            : Math.max(0, Math.min(99, Math.round(((world.player.x - world.level.spawnX) / span) * 100)));
+        mpRef.current?.sendLocalState({
+          x: world.player.x,
+          y: world.player.y,
+          vx: world.player.vx,
+          vy: world.player.vy,
+          facing: world.player.facing,
+          grounded: world.player.grounded,
+          action: world.player.action,
+          animTime: world.player.animTime,
+          idleTime: world.player.idleTime,
+          runDist: world.player.runDist,
+          skidTimer: world.player.skidTimer,
+          skidMaxDuration: world.player.skidMaxDuration,
+          dead: world.player.dead,
+          deathRot: world.player.deathRot,
+          deaths: world.deaths,
+          progressPct,
+          levelIndex: world.levelIndex,
+          finished: world.mode === 'victory',
+          finishTime: world.mode === 'victory' ? world.elapsedTime : null,
+        });
       }
 
       const dpr = canvas.width / viewW;
@@ -615,6 +770,7 @@ export default function App() {
           valkyrie: valkyrieFramesRef.current,
           custom: customFramesRef.current,
           spriteConfig: spriteConfigRef.current,
+          remotePlayers: mpRef.current?.getRemotePlayers(),
         },
         viewW,
         viewH,
@@ -771,6 +927,31 @@ export default function App() {
                 tabIndex={-1}
                 onClick={(e) => {
                   e.currentTarget.blur();
+                  setMpOpen(true);
+                }}
+                aria-label="Multijoueur WebRTC"
+                title="Multijoueur P2P"
+                className={`arcade-btn h-10 px-2.5 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  mpSnap.status === 'connected'
+                    ? 'bg-[#bbf7d0] hover:bg-[#86efac] text-[#14532d]'
+                    : mpSnap.isGitHubPages
+                    ? 'bg-[#bae6fd] hover:bg-[#7dd3fc] text-[#0c4a6e]'
+                    : 'bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118]'
+                }`}
+              >
+                <Users className="w-4 h-4 text-[#0284c7]" />
+                <span className="hidden sm:inline">
+                  {mpSnap.status === 'connected'
+                    ? `${mpSnap.roster.length}/${MAX_PLAYERS}`
+                    : 'Multi'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
                   setLevelsOpen(true);
                 }}
                 aria-label="Choisir un niveau"
@@ -856,6 +1037,29 @@ export default function App() {
             </div>
           </div>
 
+          {/* Live mini leaderboard when connected in multiplayer */}
+          {mpSnap.status === 'connected' && mpSnap.roster.length > 0 && (
+            <div className="hidden sm:flex flex-wrap items-center gap-1.5 self-start pointer-events-none mt-1">
+              {mpSnap.roster.map((p) => (
+                <div
+                  key={p.id}
+                  className="px-2.5 py-1 rounded-md bg-[#181822]/75 border border-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/70 shrink-0"
+                    style={{ backgroundColor: p.color }}
+                  />
+                  <span className="truncate max-w-[90px]">
+                    {p.finished ? '★ ' : ''}
+                    {p.name}
+                  </span>
+                  <span className="font-mono-num text-[#86efac]">{p.progressPct}%</span>
+                  <span className="font-mono-num text-[#fca5a5]">{p.deaths}☠</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {hud.quipVisible && hud.lastQuip && (
             <div className="xl:hidden self-center px-3.5 py-1 rounded-lg bg-[#fff9eb] border-2 border-[#2b2118] shadow-[0_3px_0_#2b2118] text-[#2b2118] font-display text-xs font-bold -mt-auto">
               {hud.lastQuip}
@@ -933,7 +1137,26 @@ export default function App() {
       {hud.mode === 'title' && (
         <div className="fixed inset-0 z-30 flex flex-col items-center justify-between p-5 sm:p-8 pointer-events-none">
           {/* Top utility buttons on Title screen */}
-          <div className="w-full flex justify-end gap-2 pointer-events-auto">
+          <div className="w-full flex flex-wrap justify-end gap-2 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setMpOpen(true)}
+              aria-label="Ouvrir le multijoueur WebRTC"
+              className={`arcade-btn px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                mpSnap.status === 'connected'
+                  ? 'bg-[#bbf7d0] hover:bg-[#86efac] text-[#14532d]'
+                  : mpSnap.isGitHubPages
+                  ? 'bg-[#bae6fd] hover:bg-[#7dd3fc] text-[#0c4a6e]'
+                  : 'bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118]'
+              }`}
+            >
+              <Users className="w-4 h-4 text-[#0284c7]" />
+              {mpSnap.status === 'connected'
+                ? `Multijoueur (${mpSnap.roster.length}/${MAX_PLAYERS})`
+                : mpSnap.isGitHubPages
+                ? 'Multijoueur P2P'
+                : 'Multijoueur'}
+            </button>
             <button
               type="button"
               onClick={() => setLevelsOpen(true)}
@@ -1217,6 +1440,30 @@ export default function App() {
         customFrames={customFrames}
         importError={importError}
       />
+
+      <MultiplayerModal
+        open={mpOpen}
+        onClose={() => setMpOpen(false)}
+        snapshot={mpSnap}
+        playerName={mpName}
+        onPlayerNameChange={handleMpNameChange}
+        initialJoinCode={initialJoinCode}
+        currentLevel={hud.levelIndex}
+        onHostRoom={handleHostRoom}
+        onJoinRoom={handleJoinRoom}
+        onStartRoom={handleStartRoom}
+        onLeaveRoom={handleLeaveRoom}
+      />
+
+      {mpToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] pointer-events-none px-4 py-2 rounded-xl bg-[#0c4a6e] text-white border-2 border-[#2b2118] shadow-[0_3px_0_#2b2118] font-display text-sm font-bold whitespace-nowrap"
+        >
+          {mpToast}
+        </div>
+      )}
     </div>
   );
 }

@@ -2,7 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialWorld, getHudSnapshot, respawnPlayer, stepWorld } from './physics';
 import { createEmptyGamepadPrev, mapGamepadState, selectActiveGamepad } from './gamepad';
-import { COYOTE_TIME, InputState, JUMP_BUFFER_TIME, PLAYER_VISUAL_H, PLAYER_VISUAL_W, TILE_SIZE } from './types';
+import {
+  MAX_GUESTS,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  buildInviteUrl,
+  canAcceptGuest,
+  generateRoomCode,
+  isGitHubPagesHost,
+  isMultiplayerAutoEnabled,
+  normalizeRoomCode,
+  parseRoomCodeFromUrl,
+  peerIdFromCode,
+  upsertRemotePlayer,
+} from './multiplayer';
+import { COYOTE_TIME, InputState, JUMP_BUFFER_TIME, PLAYER_VISUAL_H, PLAYER_VISUAL_W, RemotePlayerState, TILE_SIZE } from './types';
 
 const idleInput = (): InputState => ({
   left: false,
@@ -310,4 +324,88 @@ test('underground auto-scroll wall advances after grace time, kills caught playe
   assert.ok(w.chaseX < w.level.checkpoint.x - 100);
   assert.ok(w.scrollGraceTimer > 0);
   assert.equal(w.player.dead, false);
+});
+
+test('doubled level lengths and strictly increasing harder underground scroll speeds (76..142)', () => {
+  const lvl1 = createInitialWorld(null, 0).level;
+  const lvl10 = createInitialWorld(null, 9).level;
+  const lvl20 = createInitialWorld(null, 19).level;
+  assert.ok(lvl1.goal.x / TILE_SIZE >= 90, `Level 1 should be doubled (>=90 tiles), got ${lvl1.goal.x / TILE_SIZE}`);
+  assert.ok(lvl10.goal.x / TILE_SIZE >= 200, `Level 10 should be doubled (>=200 tiles), got ${lvl10.goal.x / TILE_SIZE}`);
+  assert.ok(lvl20.goal.x / TILE_SIZE >= 240, `Level 20 should be doubled (>=240 tiles), got ${lvl20.goal.x / TILE_SIZE}`);
+
+  let prevSpeed = 0;
+  for (let i = 10; i < 20; i++) {
+    const lvl = createInitialWorld(null, i).level;
+    assert.ok(lvl.scrollSpeed > prevSpeed, `Level ${i + 1} scrollSpeed must increase`);
+    prevSpeed = lvl.scrollSpeed;
+  }
+  assert.equal(createInitialWorld(null, 10).level.scrollSpeed, 76);
+  assert.equal(lvl20.scrollSpeed, 142);
+});
+
+test('multiplayer room code, GitHub Pages detection, invite URL, and max-guest helpers', () => {
+  // generateRoomCode produces unambiguous 6-char codes
+  const code = generateRoomCode(() => 0.5);
+  assert.equal(code.length, ROOM_CODE_LENGTH);
+  for (const ch of code) {
+    assert.ok(ROOM_CODE_ALPHABET.includes(ch));
+  }
+  assert.equal(normalizeRoomCode('ab-23 cd!!9'), 'AB23CD');
+  assert.equal(peerIdFromCode('ab23cd'), 'rage-elrik-rage-room-AB23CD');
+
+  // GitHub Pages auto-activation detection
+  assert.equal(isGitHubPagesHost('elrik.github.io'), true);
+  assert.equal(isGitHubPagesHost('localhost'), false);
+  assert.equal(isMultiplayerAutoEnabled('elrik.github.io', ''), true);
+  assert.equal(isMultiplayerAutoEnabled('localhost', '?room=AB23CD'), true);
+  assert.equal(isMultiplayerAutoEnabled('localhost', '?mp=1'), true);
+  assert.equal(isMultiplayerAutoEnabled('localhost', ''), false);
+
+  // Invite URL builder & parser (query & hash)
+  const url = buildInviteUrl('https://elrik.github.io', '/rage-elrik/', 'ab23cd');
+  assert.equal(url, 'https://elrik.github.io/rage-elrik/?room=AB23CD');
+  assert.equal(parseRoomCodeFromUrl('?room=ab23cd'), 'AB23CD');
+  assert.equal(parseRoomCodeFromUrl('', '#/play?room=XY9K72'), 'XY9K72');
+  assert.equal(parseRoomCodeFromUrl('?room=12'), null);
+
+  // Max 4 guests (5 players total including host)
+  assert.equal(canAcceptGuest(0), true);
+  assert.equal(canAcceptGuest(MAX_GUESTS - 1), true);
+  assert.equal(canAcceptGuest(MAX_GUESTS), false);
+
+  // Idempotent upsertRemotePlayer
+  const map = new Map<string, RemotePlayerState>();
+  const base: RemotePlayerState = {
+    id: 'peer-1',
+    name: 'Ami',
+    color: '#34d399',
+    x: 100,
+    y: 200,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    grounded: true,
+    action: 'run',
+    animTime: 0,
+    idleTime: 0,
+    runDist: 0,
+    skidTimer: 0,
+    skidMaxDuration: 0.14,
+    dead: false,
+    deathRot: 0,
+    deaths: 0,
+    progressPct: 10,
+    levelIndex: 0,
+    finished: false,
+    finishTime: null,
+    lastUpdated: 0,
+  };
+  upsertRemotePlayer(map, base, 1000);
+  assert.equal(map.size, 1);
+  assert.equal(map.get('peer-1')?.lastUpdated, 1000);
+  upsertRemotePlayer(map, { ...base, x: 250, progressPct: 25 }, 1100);
+  assert.equal(map.size, 1);
+  assert.equal(map.get('peer-1')?.x, 250);
+  assert.equal(map.get('peer-1')?.lastUpdated, 1100);
 });

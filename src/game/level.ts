@@ -113,27 +113,27 @@ const THEME_ABYSS: LevelTheme = {
 };
 
 export const LEVEL_METAS: LevelMeta[] = [
-  { index: 0, name: 'Prairie piégée', difficulty: 'Facile', theme: THEME_MEADOW },
-  { index: 1, name: 'Pluie de blocs', difficulty: 'Facile+', theme: THEME_MEADOW },
-  { index: 2, name: 'Pont trompeur', difficulty: 'Moyen-', theme: THEME_SPRING },
-  { index: 3, name: 'Arche maudite', difficulty: 'Moyen', theme: THEME_SPRING },
-  { index: 4, name: 'Danse fuyante', difficulty: 'Moyen+', theme: THEME_AUTUMN },
-  { index: 5, name: 'Escalier traître', difficulty: 'Difficile-', theme: THEME_AUTUMN },
-  { index: 6, name: 'Pluie d’enclumes', difficulty: 'Difficile', theme: THEME_DUSK },
-  { index: 7, name: 'Saut de la foi', difficulty: 'Très difficile', theme: THEME_DUSK },
+  { index: 0, name: 'Prairie piégée', difficulty: 'Moyen', theme: THEME_MEADOW },
+  { index: 1, name: 'Pluie de blocs', difficulty: 'Moyen+', theme: THEME_MEADOW },
+  { index: 2, name: 'Pont trompeur', difficulty: 'Difficile-', theme: THEME_SPRING },
+  { index: 3, name: 'Arche maudite', difficulty: 'Difficile', theme: THEME_SPRING },
+  { index: 4, name: 'Danse fuyante', difficulty: 'Difficile+', theme: THEME_AUTUMN },
+  { index: 5, name: 'Escalier traître', difficulty: 'Très difficile-', theme: THEME_AUTUMN },
+  { index: 6, name: 'Pluie d’enclumes', difficulty: 'Très difficile', theme: THEME_DUSK },
+  { index: 7, name: 'Saut de la foi', difficulty: 'Extrême-', theme: THEME_DUSK },
   { index: 8, name: 'Labyrinthe troll', difficulty: 'Extrême', theme: THEME_CRIMSON },
   { index: 9, name: 'Citadelle d’Elrik', difficulty: 'Cauchemar', theme: THEME_CRIMSON },
-  // 10 Underground auto-scroll levels (faster chase wall + denser brutal traps)
-  { index: 10, name: 'Galerie maudite', difficulty: 'Difficile+', theme: THEME_CAVE, underground: true, scrollSpeed: 64 },
-  { index: 11, name: 'Puits des pics', difficulty: 'Très difficile', theme: THEME_CAVE, underground: true, scrollSpeed: 72 },
-  { index: 12, name: 'Grotte effondrée', difficulty: 'Très difficile+', theme: THEME_MUSHROOM, underground: true, scrollSpeed: 78 },
-  { index: 13, name: 'Voûte d’ombres', difficulty: 'Extrême', theme: THEME_MUSHROOM, underground: true, scrollSpeed: 84 },
-  { index: 14, name: 'Mine aux enclumes', difficulty: 'Extrême+', theme: THEME_CRYSTAL, underground: true, scrollSpeed: 90 },
-  { index: 15, name: 'Faille fuyante', difficulty: 'Sadique', theme: THEME_CRYSTAL, underground: true, scrollSpeed: 96 },
-  { index: 16, name: 'Escalier des enfers', difficulty: 'Sadique+', theme: THEME_MAGMA, underground: true, scrollSpeed: 102 },
-  { index: 17, name: 'Couloir infernal', difficulty: 'Infernal', theme: THEME_MAGMA, underground: true, scrollSpeed: 108 },
-  { index: 18, name: 'Fosse d’Elrik', difficulty: 'Légendaire', theme: THEME_ABYSS, underground: true, scrollSpeed: 114 },
-  { index: 19, name: 'Cœur de lave', difficulty: 'Ultime', theme: THEME_ABYSS, underground: true, scrollSpeed: 122 },
+  // 10 Underground auto-scroll levels (doubled length + faster chase wall + denser brutal traps)
+  { index: 10, name: 'Galerie maudite', difficulty: 'Difficile+', theme: THEME_CAVE, underground: true, scrollSpeed: 76 },
+  { index: 11, name: 'Puits des pics', difficulty: 'Très difficile', theme: THEME_CAVE, underground: true, scrollSpeed: 84 },
+  { index: 12, name: 'Grotte effondrée', difficulty: 'Très difficile+', theme: THEME_MUSHROOM, underground: true, scrollSpeed: 92 },
+  { index: 13, name: 'Voûte d’ombres', difficulty: 'Extrême', theme: THEME_MUSHROOM, underground: true, scrollSpeed: 100 },
+  { index: 14, name: 'Mine aux enclumes', difficulty: 'Extrême+', theme: THEME_CRYSTAL, underground: true, scrollSpeed: 107 },
+  { index: 15, name: 'Faille fuyante', difficulty: 'Sadique', theme: THEME_CRYSTAL, underground: true, scrollSpeed: 114 },
+  { index: 16, name: 'Escalier des enfers', difficulty: 'Sadique+', theme: THEME_MAGMA, underground: true, scrollSpeed: 121 },
+  { index: 17, name: 'Couloir infernal', difficulty: 'Infernal', theme: THEME_MAGMA, underground: true, scrollSpeed: 128 },
+  { index: 18, name: 'Fosse d’Elrik', difficulty: 'Légendaire', theme: THEME_ABYSS, underground: true, scrollSpeed: 135 },
+  { index: 19, name: 'Cœur de lave', difficulty: 'Ultime', theme: THEME_ABYSS, underground: true, scrollSpeed: 142 },
 ];
 
 export const LEVEL_COUNT = LEVEL_METAS.length;
@@ -443,32 +443,35 @@ function addThwompCorridor(b: Builder, count: number) {
 }
 
 function addFinalAmbush(b: Builder, levelIndex: number): number {
-  const intensity = Math.min(3, 1 + Math.floor(levelIndex / 3));
+  const intensity = Math.min(4, 2 + Math.floor(levelIndex / 3));
   addGround(b, b.cursor, 3);
-  b.signs.push({ x: (b.cursor + 1.4) * TILE_SIZE, y: GROUND_ROW * TILE_SIZE, text: 'Bravo ! →' });
+  b.signs.push({ x: (b.cursor + 1.4) * TILE_SIZE, y: GROUND_ROW * TILE_SIZE, text: 'Presque ! →' });
   b.cursor += 3;
 
-  // Crumbling turf right before the flag
-  const crumbleLen = Math.min(4, 1 + Math.floor(levelIndex / 3));
+  // Aggressive crumbling turf right before the flag
+  const crumbleLen = Math.min(5, 2 + Math.floor(levelIndex / 3));
   for (let i = 0; i < crumbleLen; i++) {
     b.tiles.push(makeTile(b, b.cursor + i, GROUND_ROW, 'crumble', { hasGrassTop: true }));
   }
+  b.tiles.push(makeTile(b, b.cursor + Math.floor(crumbleLen / 2), 7.8, 'invisible', { hasJokeFace: true }));
   b.cursor += crumbleLen;
 
-  addGround(b, b.cursor, 12);
-  // Final spike ambush + dropping block(s)
+  addGround(b, b.cursor, 14);
+  // Final spike ambush + cascading dropping blocks + overhead Kaizo surprise
   for (let s = 0; s < intensity; s++) {
-    addSpike(b, b.cursor + 1.6 + s * 1.0, GROUND_ROW - 1, 'up', true, TILE_SIZE * 2.2, TILE_SIZE * 3.5);
+    addSpike(b, b.cursor + 1.3 + s * 0.95, GROUND_ROW - 1, 'up', true, TILE_SIZE * 2.2, TILE_SIZE * 3.5);
   }
-  addFallingBlock(b, b.cursor + 3.2, 1.7, b.cursor + 1.2, { triggerWidthTiles: 2.5 });
-  if (levelIndex >= 7) {
-    addFallingBlock(b, b.cursor + 4.8, 1.4, b.cursor + 2.8, { triggerWidthTiles: 2.4 });
+  addFallingBlock(b, b.cursor + 2.8, 1.5, b.cursor + 0.9, { triggerWidthTiles: 2.5 });
+  addFallingBlock(b, b.cursor + 4.4, 1.4, b.cursor + 2.5, { triggerWidthTiles: 2.5 });
+  if (levelIndex >= 4) {
+    addSpike(b, b.cursor + 5.7, GROUND_ROW - 1, 'up', true, TILE_SIZE * 1.9, TILE_SIZE * 3.3);
+    addFallingBlock(b, b.cursor + 6.4, 1.6, b.cursor + 4.4, { triggerWidthTiles: 2.4 });
   }
   addCoin(b, b.cursor + 2.4, 7.6, 'normal');
   addCoin(b, b.cursor + 4.0, 7.0, 'normal');
 
-  const goalX = (b.cursor + 6.4) * TILE_SIZE;
-  b.cursor += 12;
+  const goalX = (b.cursor + 8.4) * TILE_SIZE;
+  b.cursor += 14;
   return goalX;
 }
 
@@ -571,218 +574,324 @@ export function buildLevel(rawIndex = 0): LevelData {
   let goalX = 0;
 
   switch (levelIndex) {
-    case 0: // 1. Prairie piégée (Facile)
-      addSafeStart(b, 'C’est facile →', 10);
-      addKaizoPit(b, 3, 1, 5);
+    case 0: // 1. Prairie piégée (doubled & upgraded)
+      addSafeStart(b, 'C’est facile ? →', 10);
+      addKaizoPit(b, 3, 2, 4);
       addCrumbleBridge(b, 4, true, 5);
-      addCheckpointZone(b, true, false);
+      addTrapCoinBrick(b, 1);
+      addKaizoPit(b, 4, 2, 4);
+      addThwompCorridor(b, 2);
+      addCheckpointZone(b, true, true);
+      addCrumbleBridge(b, 5, true, 4);
+      addFakeStairs(b, true, true);
+      addTrapCoinBrick(b, 1);
+      addKaizoPit(b, 4, 2, 5);
       goalX = addFinalAmbush(b, 0);
       break;
 
-    case 1: // 2. Pluie de blocs (Facile+)
+    case 1: // 2. Pluie de blocs
       addSafeStart(b, 'Regarde en haut ↑', 9);
       addTrapCoinBrick(b, 2);
-      addKaizoPit(b, 3, 1, 5);
+      addKaizoPit(b, 4, 2, 4);
+      addThwompCorridor(b, 3);
+      addCrumbleBridge(b, 5, true, 4);
+      addTrapCoinBrick(b, 2);
       addCheckpointZone(b, true, true);
-      addCrumbleBridge(b, 4, true, 4);
+      addThwompCorridor(b, 4);
+      addKaizoPit(b, 4, 2, 4);
+      addCursedArch(b, 3, true);
+      addCrumbleBridge(b, 5, true, 4);
       goalX = addFinalAmbush(b, 1);
       break;
 
-    case 2: // 3. Pont trompeur (Moyen-)
+    case 2: // 3. Pont trompeur
       addSafeStart(b, 'Cours vite ! →', 9);
       addCrumbleBridge(b, 5, true, 4);
-      addDodgeChasm(b, 1, 3.2);
-      addCheckpointZone(b, true, false);
-      addCrumbleBridge(b, 5, true, 5);
+      addDodgeChasm(b, 2, 3.7);
+      addCrumbleBridge(b, 5, true, 4);
+      addKaizoPit(b, 4, 2, 4);
+      addFakeStairs(b, true, true);
+      addCheckpointZone(b, true, true);
+      addDodgeChasm(b, 2, 3.9);
+      addCrumbleBridge(b, 5, true, 4);
+      addThwompCorridor(b, 3);
+      addCrumbleBridge(b, 5, true, 4);
       goalX = addFinalAmbush(b, 2);
       break;
 
-    case 3: // 4. Arche maudite (Moyen)
+    case 3: // 4. Arche maudite
       addSafeStart(b, 'Tête baissée ?', 9);
-      addCursedArch(b, 3, true);
-      addKaizoPit(b, 3, 2, 4);
-      addCheckpointZone(b, true, true);
       addCursedArch(b, 4, true);
+      addKaizoPit(b, 4, 2, 4);
+      addTrapCoinBrick(b, 2);
+      addCursedArch(b, 4, true);
+      addThwompCorridor(b, 3);
+      addCheckpointZone(b, true, true);
+      addCursedArch(b, 5, true);
+      addKaizoPit(b, 4, 2, 4);
+      addCrumbleBridge(b, 5, true, 4);
+      addCursedArch(b, 5, true);
       goalX = addFinalAmbush(b, 3);
       break;
 
-    case 4: // 5. Danse fuyante (Moyen+)
+    case 4: // 5. Danse fuyante
       addSafeStart(b, 'Elles bougent...', 9);
-      addDodgeChasm(b, 2, 3.5);
-      addCheckpointZone(b, true, true);
+      addDodgeChasm(b, 3, 4.0);
       addKaizoPit(b, 4, 2, 4);
-      addDodgeChasm(b, 2, 3.7);
+      addCrumbleBridge(b, 5, true, 4);
+      addDodgeChasm(b, 2, 4.2);
+      addCheckpointZone(b, true, true);
+      addKaizoPit(b, 4, 3, 4);
+      addDodgeChasm(b, 3, 4.3);
+      addThwompCorridor(b, 3);
+      addDodgeChasm(b, 2, 4.4);
       goalX = addFinalAmbush(b, 4);
       break;
 
-    case 5: // 6. Escalier traître (Difficile-)
+    case 5: // 6. Escalier traître
       addSafeStart(b, 'Monte en douceur', 9);
       addFakeStairs(b, true, true);
       addCrumbleBridge(b, 5, true, 4);
+      addTrapCoinBrick(b, 2);
+      addFakeStairs(b, true, true);
+      addKaizoPit(b, 4, 2, 4);
       addCheckpointZone(b, false, true);
       addFakeStairs(b, true, true);
+      addThwompCorridor(b, 4);
       addTrapCoinBrick(b, 2);
+      addCrumbleBridge(b, 5, true, 4);
+      addFakeStairs(b, true, true);
       goalX = addFinalAmbush(b, 5);
       break;
 
-    case 6: // 7. Pluie d'enclumes (Difficile)
+    case 6: // 7. Pluie d'enclumes
       addSafeStart(b, 'Casque obligatoire', 9);
-      addThwompCorridor(b, 3);
-      addKaizoPit(b, 4, 2, 4);
-      addCheckpointZone(b, true, true);
       addThwompCorridor(b, 4);
+      addKaizoPit(b, 4, 2, 4);
+      addTwinThwompBridge(b, 2);
+      addCrumbleBridge(b, 5, true, 4);
+      addThwompCorridor(b, 4);
+      addCheckpointZone(b, true, true);
+      addTwinThwompBridge(b, 3);
+      addKaizoPit(b, 4, 2, 4);
+      addThwompCorridor(b, 4);
+      addCursedArch(b, 4, true);
       goalX = addFinalAmbush(b, 6);
       break;
 
-    case 7: // 8. Saut de la foi (Très difficile)
+    case 7: // 8. Saut de la foi
       addSafeStart(b, 'Double saut vital', 9);
       addCrumbleBridge(b, 5, true, 3);
-      addDodgeChasm(b, 2, 3.9);
-      addCheckpointZone(b, false, true);
+      addDodgeChasm(b, 3, 4.3);
+      addKaizoPit(b, 4, 2, 3);
       addFakeStairs(b, true, true);
-      addKaizoPit(b, 4, 2, 4);
-      addCursedArch(b, 4, true);
+      addCursedArch(b, 5, true);
+      addCheckpointZone(b, false, true);
+      addDodgeChasm(b, 3, 4.5);
+      addFakeStairs(b, true, true);
+      addKaizoPit(b, 4, 3, 4);
+      addCursedArch(b, 5, true);
+      addCrumbleBridge(b, 5, true, 4);
       goalX = addFinalAmbush(b, 7);
       break;
 
-    case 8: // 9. Labyrinthe troll (Extrême)
+    case 8: // 9. Labyrinthe troll
       addSafeStart(b, 'Confiance = 0', 8);
-      addKaizoPit(b, 4, 2, 3);
-      addCursedArch(b, 4, true);
-      addThwompCorridor(b, 3);
-      addCheckpointZone(b, true, true);
-      addDodgeChasm(b, 2, 4.1);
-      addCrumbleBridge(b, 5, true, 4);
+      addKaizoPit(b, 4, 3, 3);
+      addCursedArch(b, 5, true);
+      addThwompCorridor(b, 4);
+      addDodgeChasm(b, 2, 4.5);
+      addTrapCoinBrick(b, 2);
       addFakeStairs(b, true, true);
+      addCheckpointZone(b, true, true);
+      addDodgeChasm(b, 3, 4.6);
+      addCrumbleBridge(b, 5, true, 3);
+      addTwinThwompBridge(b, 3);
+      addCursedArch(b, 5, true);
+      addFakeStairs(b, true, true);
+      addKaizoPit(b, 4, 2, 4);
       goalX = addFinalAmbush(b, 8);
       break;
 
-    case 9: // 10. Citadelle d'Elrik (Cauchemar)
+    case 9: // 10. Citadelle d'Elrik (Cauchemar — 2x epic finale)
       addSafeStart(b, 'RAGE ELRIK RAGE', 8);
       addTrapCoinBrick(b, 2);
       addCrumbleBridge(b, 5, true, 3);
-      addCursedArch(b, 4, true);
-      addKaizoPit(b, 4, 2, 3);
+      addCursedArch(b, 5, true);
+      addKaizoPit(b, 4, 3, 3);
+      addDodgeChasm(b, 3, 4.6);
+      addTwinThwompBridge(b, 3);
+      addFakeStairs(b, true, true);
       addCheckpointZone(b, true, true);
-      addDodgeChasm(b, 3, 4.2);
-      addThwompCorridor(b, 4);
+      addDodgeChasm(b, 3, 4.7);
+      addThwompCorridor(b, 5);
+      addTrapCoinBrick(b, 3);
+      addCrumbleBridge(b, 5, true, 3);
+      addCursedArch(b, 5, true);
+      addKaizoPit(b, 4, 3, 3);
+      addTwinThwompBridge(b, 3);
       addFakeStairs(b, true, true);
       goalX = addFinalAmbush(b, 9);
       break;
 
-    // ── 10 UNDERGROUND AUTO-SCROLL LEVELS (11–20) ───────────────────────────
-    case 10: // 11. Galerie maudite (64 px/s)
+    // ── 10 UNDERGROUND AUTO-SCROLL LEVELS (11–20, doubled & faster!) ────────
+    case 10: // 11. Galerie maudite (76 px/s)
       addSafeStart(b, 'Ne traîne pas →', 8);
-      addSpeedCrumbleRun(b, 2);
-      addSpikeGauntlet(b, 2, true);
-      addCheckpointZone(b, true, true);
-      addKaizoPit(b, 4, 2, 3);
-      addCrumbleBridge(b, 5, true, 4);
-      goalX = addUndergroundAmbush(b, 0);
-      break;
-
-    case 11: // 12. Puits des pics (72 px/s)
-      addSafeStart(b, 'Regarde le sol !', 8);
+      addSpeedCrumbleRun(b, 3);
       addSpikeGauntlet(b, 3, true);
+      addKaizoPit(b, 4, 2, 3);
       addTrapCoinBrick(b, 2);
-      addCheckpointZone(b, false, true);
-      addCursedArch(b, 4, true);
-      addSpikeGauntlet(b, 2, true);
+      addCrumbleBridge(b, 5, true, 4);
+      addCheckpointZone(b, true, true);
+      addSpeedCrumbleRun(b, 3);
+      addKaizoPit(b, 4, 2, 3);
+      addSpikeGauntlet(b, 3, true);
+      addCrumbleBridge(b, 5, true, 4);
       goalX = addUndergroundAmbush(b, 1);
       break;
 
-    case 12: // 13. Grotte effondrée (78 px/s)
-      addSafeStart(b, 'Le sol s’effondre', 8);
-      addSpeedCrumbleRun(b, 3);
-      addDodgeChasm(b, 2, 3.8);
-      addCheckpointZone(b, true, true);
+    case 11: // 12. Puits des pics (84 px/s)
+      addSafeStart(b, 'Regarde le sol !', 8);
+      addSpikeGauntlet(b, 4, true);
+      addTrapCoinBrick(b, 2);
+      addCursedArch(b, 5, true);
       addSpeedCrumbleRun(b, 2);
-      addKaizoPit(b, 4, 2, 3);
+      addCheckpointZone(b, false, true);
+      addSpikeGauntlet(b, 4, true);
+      addCursedArch(b, 5, true);
+      addTrapCoinBrick(b, 2);
+      addSpikeGauntlet(b, 3, true);
       goalX = addUndergroundAmbush(b, 2);
       break;
 
-    case 13: // 14. Voûte d’ombres (84 px/s)
-      addSafeStart(b, 'Plafond bas !', 8);
-      addCursedArch(b, 5, true);
-      addSpikeGauntlet(b, 2, true);
-      addThwompCorridor(b, 3);
-      addCheckpointZone(b, false, true);
-      addCursedArch(b, 5, true);
-      addSpeedCrumbleRun(b, 2);
+    case 12: // 13. Grotte effondrée (92 px/s)
+      addSafeStart(b, 'Le sol s’effondre', 8);
+      addSpeedCrumbleRun(b, 4);
+      addDodgeChasm(b, 3, 4.3);
+      addKaizoPit(b, 4, 2, 3);
+      addSpeedCrumbleRun(b, 3);
+      addCheckpointZone(b, true, true);
+      addSpeedCrumbleRun(b, 4);
+      addDodgeChasm(b, 2, 4.5);
+      addKaizoPit(b, 4, 3, 3);
+      addSpikeGauntlet(b, 3, true);
       goalX = addUndergroundAmbush(b, 3);
       break;
 
-    case 14: // 15. Mine aux enclumes (90 px/s)
-      addSafeStart(b, 'Alerte chute !', 8);
-      addTwinThwompBridge(b, 2);
-      addKaizoPit(b, 4, 2, 3);
+    case 13: // 14. Voûte d’ombres (100 px/s)
+      addSafeStart(b, 'Plafond bas !', 8);
+      addCursedArch(b, 6, true);
+      addSpikeGauntlet(b, 3, true);
       addThwompCorridor(b, 4);
-      addCheckpointZone(b, true, true);
-      addTwinThwompBridge(b, 3);
+      addSpeedCrumbleRun(b, 2);
+      addCursedArch(b, 5, true);
+      addCheckpointZone(b, false, true);
+      addCursedArch(b, 6, true);
+      addSpeedCrumbleRun(b, 3);
+      addSpikeGauntlet(b, 3, true);
+      addThwompCorridor(b, 4);
       goalX = addUndergroundAmbush(b, 4);
       break;
 
-    case 15: // 16. Faille fuyante (96 px/s)
-      addSafeStart(b, 'Saute sans hésiter', 8);
-      addDodgeChasm(b, 3, 4.1);
-      addSpikeGauntlet(b, 2, true);
-      addCheckpointZone(b, false, true);
+    case 14: // 15. Mine aux enclumes (107 px/s)
+      addSafeStart(b, 'Alerte chute !', 8);
+      addTwinThwompBridge(b, 3);
+      addKaizoPit(b, 4, 2, 3);
+      addThwompCorridor(b, 5);
       addSpeedCrumbleRun(b, 2);
-      addDodgeChasm(b, 3, 4.3);
+      addTwinThwompBridge(b, 2);
+      addCheckpointZone(b, true, true);
+      addTwinThwompBridge(b, 4);
+      addKaizoPit(b, 4, 3, 3);
+      addThwompCorridor(b, 5);
       goalX = addUndergroundAmbush(b, 5);
       break;
 
-    case 16: // 17. Escalier des enfers (102 px/s)
-      addSafeStart(b, 'Ne fais confiance à rien', 8);
-      addFakeStairs(b, true, true);
-      addTwinThwompBridge(b, 2);
-      addSpikeGauntlet(b, 2, true);
+    case 15: // 16. Faille fuyante (114 px/s)
+      addSafeStart(b, 'Saute sans hésiter', 8);
+      addDodgeChasm(b, 3, 4.6);
+      addSpikeGauntlet(b, 3, true);
+      addSpeedCrumbleRun(b, 3);
+      addDodgeChasm(b, 3, 4.7);
       addCheckpointZone(b, false, true);
-      addFakeStairs(b, true, true);
-      addCursedArch(b, 5, true);
-      addTrapCoinBrick(b, 2);
+      addSpeedCrumbleRun(b, 3);
+      addDodgeChasm(b, 4, 4.8);
+      addKaizoPit(b, 4, 3, 3);
+      addSpikeGauntlet(b, 3, true);
       goalX = addUndergroundAmbush(b, 6);
       break;
 
-    case 17: // 18. Couloir infernal (108 px/s)
-      addSafeStart(b, 'COUREZ ! →', 7);
-      addTrapCoinBrick(b, 2);
-      addSpeedCrumbleRun(b, 2);
-      addCursedArch(b, 5, true);
-      addTwinThwompBridge(b, 2);
-      addCheckpointZone(b, true, true);
+    case 16: // 17. Escalier des enfers (121 px/s)
+      addSafeStart(b, 'Ne fais confiance à rien', 8);
+      addFakeStairs(b, true, true);
+      addTwinThwompBridge(b, 3);
       addSpikeGauntlet(b, 3, true);
-      addKaizoPit(b, 4, 2, 3);
+      addCursedArch(b, 5, true);
+      addFakeStairs(b, true, true);
+      addCheckpointZone(b, false, true);
+      addFakeStairs(b, true, true);
+      addCursedArch(b, 6, true);
+      addTrapCoinBrick(b, 3);
+      addTwinThwompBridge(b, 3);
+      addSpikeGauntlet(b, 3, true);
       goalX = addUndergroundAmbush(b, 7);
       break;
 
-    case 18: // 19. Fosse d’Elrik (114 px/s)
-      addSafeStart(b, 'La lave monte !', 7);
-      addSpeedCrumbleRun(b, 2);
-      addTwinThwompBridge(b, 2);
-      addDodgeChasm(b, 2, 4.3);
-      addCursedArch(b, 5, true);
-      addCheckpointZone(b, false, true);
+    case 17: // 18. Couloir infernal (128 px/s)
+      addSafeStart(b, 'COUREZ ! →', 7);
+      addTrapCoinBrick(b, 3);
+      addSpeedCrumbleRun(b, 3);
+      addCursedArch(b, 6, true);
+      addTwinThwompBridge(b, 3);
       addSpikeGauntlet(b, 3, true);
-      addFakeStairs(b, true, true);
-      addTrapCoinBrick(b, 2);
+      addCheckpointZone(b, true, true);
+      addSpikeGauntlet(b, 4, true);
+      addKaizoPit(b, 4, 3, 3);
+      addTwinThwompBridge(b, 3);
+      addSpeedCrumbleRun(b, 3);
+      addCursedArch(b, 6, true);
       goalX = addUndergroundAmbush(b, 8);
       break;
 
-    case 19: // 20. Cœur de lave (122 px/s)
+    case 18: // 19. Fosse d’Elrik (135 px/s)
+      addSafeStart(b, 'La lave monte !', 7);
+      addSpeedCrumbleRun(b, 3);
+      addTwinThwompBridge(b, 3);
+      addDodgeChasm(b, 3, 4.9);
+      addCursedArch(b, 6, true);
+      addTrapCoinBrick(b, 3);
+      addCheckpointZone(b, false, true);
+      addSpikeGauntlet(b, 4, true);
+      addFakeStairs(b, true, true);
+      addTrapCoinBrick(b, 3);
+      addTwinThwompBridge(b, 3);
+      addDodgeChasm(b, 3, 5.0);
+      addSpeedCrumbleRun(b, 3);
+      goalX = addUndergroundAmbush(b, 9);
+      break;
+
+    case 19: // 20. Cœur de lave (142 px/s — ultimate doubled gauntlet!)
     default:
       addSafeStart(b, 'RAGE SOUS-TERRAINE', 7);
-      addTrapCoinBrick(b, 2);
-      addSpeedCrumbleRun(b, 2);
-      addCursedArch(b, 5, true);
-      addTwinThwompBridge(b, 2);
-      addKaizoPit(b, 4, 2, 3);
-      addCheckpointZone(b, true, true);
-      addDodgeChasm(b, 3, 4.5);
-      addSpikeGauntlet(b, 3, true);
-      addThwompCorridor(b, 4);
+      addTrapCoinBrick(b, 3);
+      addSpeedCrumbleRun(b, 3);
+      addCursedArch(b, 6, true);
+      addTwinThwompBridge(b, 3);
+      addKaizoPit(b, 4, 3, 3);
+      addDodgeChasm(b, 3, 5.0);
+      addSpikeGauntlet(b, 4, true);
       addFakeStairs(b, true, true);
-      goalX = addUndergroundAmbush(b, 9);
+      addCheckpointZone(b, true, true);
+      addDodgeChasm(b, 4, 5.1);
+      addSpikeGauntlet(b, 4, true);
+      addThwompCorridor(b, 5);
+      addTrapCoinBrick(b, 3);
+      addTwinThwompBridge(b, 4);
+      addCursedArch(b, 6, true);
+      addSpeedCrumbleRun(b, 3);
+      addFakeStairs(b, true, true);
+      addKaizoPit(b, 4, 3, 3);
+      goalX = addUndergroundAmbush(b, 10);
       break;
   }
 

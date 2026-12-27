@@ -325,3 +325,47 @@ export interface SpritesheetConfig {
   removeWhiteBg: boolean;
   customImageName: string | null;
 }
+
+// ── WebRTC P2P Multiplayer (PeerJS) ─────────────────────────────────────────
+
+export type MpRole = 'none' | 'host' | 'guest';
+export type MpConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
+
+export interface MpPlayerInfo {
+  id: string;
+  name: string;
+  color: string;
+  isHost: boolean;
+  deaths: number;
+  progressPct: number;
+  levelIndex: number;
+  finished: boolean;
+  finishTime: number | null;
+}
+
+export interface RemotePlayerState {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  grounded: boolean;
+  action: PlayerAction;
+  animTime: number;
+  idleTime: number;
+  runDist: number;
+  skidTimer: number;
+  skidMaxDuration: number;
+  dead: boolean;
+  deathRot: number;
+  deaths: number;
+  progressPct: number;
+  levelIndex: number;
+  finished: boolean;
+  finishTime: number | null;
+  lastUpdated: number;
+}
+
