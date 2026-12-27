@@ -4,8 +4,8 @@ import {
   ChevronRight,
   Flame,
   Gamepad2,
-  ImagePlus,
   LayoutGrid,
+  Music,
   Pause,
   Play,
   RotateCcw,
@@ -18,7 +18,6 @@ import {
 import { GamepadModal } from './components/GamepadModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
-import { SpritesheetPanel } from './components/SpritesheetPanel';
 import { SoundEngine } from './game/audio';
 import {
   DEFAULT_GAMEPAD_BINDINGS,
@@ -38,6 +37,7 @@ import {
   isMultiplayerAutoEnabled,
   parseRoomCodeFromUrl,
 } from './game/multiplayer';
+import { MUSIC_TRACKS, MusicPlayer } from './game/music';
 import {
   createInitialWorld,
   getHudSnapshot,
@@ -50,9 +50,7 @@ import { renderWorld } from './game/renderer';
 import {
   ActionFrames,
   DEFAULT_SPRITESHEET_CONFIG,
-  loadImageFromDataUrl,
   loadValkyrieSprites,
-  sliceCustomSpritesheet,
 } from './game/sprites';
 import {
   HudSnapshot,
@@ -62,9 +60,17 @@ import {
 } from './game/types';
 
 const PROGRESS_KEY = 'rage_elrik_rage_progress_v1';
-const SPRITE_CFG_KEY = 'rage_elrik_rage_sprite_cfg';
 const GAMEPAD_CFG_KEY = 'rage_elrik_rage_gamepad_cfg';
 const MP_NAME_KEY = 'rage_elrik_rage_mp_name_v1';
+const MUSIC_MUTED_KEY = 'rage_elrik_rage_music_muted_v1';
+
+function loadMusicMuted(): boolean {
+  try {
+    return localStorage.getItem(MUSIC_MUTED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadMpName(): string {
   try {
@@ -120,22 +126,6 @@ function saveProgress(p: SavedProgress): void {
   }
 }
 
-function loadSpriteConfig(): SpritesheetConfig {
-  try {
-    const raw = localStorage.getItem(SPRITE_CFG_KEY);
-    if (!raw) return { ...DEFAULT_SPRITESHEET_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<SpritesheetConfig>;
-    return {
-      ...DEFAULT_SPRITESHEET_CONFIG,
-      ...parsed,
-      mode: parsed.mode === 'custom' ? 'valkyrie' : (parsed.mode ?? 'valkyrie'),
-      customImageName: null,
-    };
-  } catch {
-    return { ...DEFAULT_SPRITESHEET_CONFIG };
-  }
-}
-
 function loadGamepadBindings(): GamepadBindings {
   try {
     const raw = localStorage.getItem(GAMEPAD_CFG_KEY);
@@ -166,14 +156,17 @@ export default function App() {
     createInitialWorld(initialProgress.current.bestTimes[0] ?? null, 0)
   );
   const audioRef = useRef<SoundEngine>(new SoundEngine());
+  const musicRef = useRef<MusicPlayer | null>(null);
   const gamepadRef = useRef<GamepadPoller>(new GamepadPoller());
   const keysRef = useRef<Set<string>>(new Set());
   const touchRef = useRef({ left: false, right: false, jump: false, jumpJust: false });
   const jumpQueuedRef = useRef(false);
 
   const valkyrieFramesRef = useRef<ActionFrames | null>(null);
-  const customFramesRef = useRef<ActionFrames | null>(null);
-  const customImageRef = useRef<HTMLImageElement | null>(null);
+  const spriteConfigRef = useRef<SpritesheetConfig>({
+    ...DEFAULT_SPRITESHEET_CONFIG,
+    mode: 'valkyrie',
+  });
 
   const [completedLevels, setCompletedLevels] = useState<number[]>(
     initialProgress.current.completedLevels
@@ -181,10 +174,6 @@ export default function App() {
   const [bestTimes, setBestTimes] = useState<Record<number, number>>(
     initialProgress.current.bestTimes
   );
-
-  const [spriteConfig, setSpriteConfig] = useState<SpritesheetConfig>(loadSpriteConfig);
-  const spriteConfigRef = useRef<SpritesheetConfig>(spriteConfig);
-  spriteConfigRef.current = spriteConfig;
 
   const [gamepadBindings, setGamepadBindings] = useState<GamepadBindings>(loadGamepadBindings);
   useEffect(() => {
@@ -196,10 +185,6 @@ export default function App() {
     }
   }, [gamepadBindings]);
 
-  const [valkyrieFrames, setValkyrieFrames] = useState<ActionFrames | null>(null);
-  const [customFrames, setCustomFrames] = useState<ActionFrames | null>(null);
-
-  const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [gamepadOpen, setGamepadOpen] = useState(false);
   const [mpOpen, setMpOpen] = useState(false);
@@ -211,14 +196,14 @@ export default function App() {
   const mpToastTimerRef = useRef<number | null>(null);
 
   const anyOverlayOpenRef = useRef(false);
-  anyOverlayOpenRef.current = spritePanelOpen || levelsOpen || gamepadOpen || mpOpen;
+  anyOverlayOpenRef.current = levelsOpen || gamepadOpen || mpOpen;
   const gamepadOpenRef = useRef(false);
   gamepadOpenRef.current = gamepadOpen;
 
   const [muted, setMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState<boolean>(loadMusicMuted);
+  const [musicTrackTitle, setMusicTrackTitle] = useState<string>(MUSIC_TRACKS[0].title);
   const [livePad, setLivePad] = useState<GamepadInputSnapshot>(EMPTY_PAD_SNAP);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [globalDragOver, setGlobalDragOver] = useState(false);
 
   const [hud, setHud] = useState<HudSnapshot>(() => getHudSnapshot(worldRef.current));
 
@@ -256,7 +241,6 @@ export default function App() {
       .then((frames) => {
         if (!active) return;
         valkyrieFramesRef.current = frames;
-        setValkyrieFrames(frames);
       })
       .catch(() => {
         // Fallback smoothly to procedural placeholder if images fail
@@ -266,72 +250,31 @@ export default function App() {
     };
   }, []);
 
-  // Re-slice custom imported sheet when layout/size/bg settings change
+  // Initialize looping 3-track background music player & unlock on first user gesture
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        SPRITE_CFG_KEY,
-        JSON.stringify({
-          layout: spriteConfig.layout,
-          framePreset: spriteConfig.framePreset,
-          customFrameW: spriteConfig.customFrameW,
-          customFrameH: spriteConfig.customFrameH,
-          removeWhiteBg: spriteConfig.removeWhiteBg,
-          mode:
-            spriteConfig.mode === 'custom' && !customImageRef.current
-              ? 'valkyrie'
-              : spriteConfig.mode,
-        })
-      );
-    } catch {
-      // ignore storage errors
-    }
+    const player = new MusicPlayer(loadMusicMuted(), (title) => {
+      setMusicTrackTitle(title);
+    });
+    musicRef.current = player;
 
-    if (customImageRef.current) {
-      try {
-        const sliced = sliceCustomSpritesheet(customImageRef.current, spriteConfig);
-        customFramesRef.current = sliced;
-        setCustomFrames(sliced);
-      } catch {
-        setImportError('Impossible de découper l’image avec ces dimensions.');
-      }
-    }
-  }, [spriteConfig]);
-
-  const handleImportFile = useCallback(async (file: File) => {
-    setImportError(null);
-    if (!file.type.startsWith('image/')) {
-      setImportError('Veuillez sélectionner un fichier image (PNG, JPG, WebP).');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const img = await loadImageFromDataUrl(String(reader.result));
-        customImageRef.current = img;
-        const nextCfg: SpritesheetConfig = {
-          ...spriteConfigRef.current,
-          mode: 'custom',
-          customImageName: file.name,
-        };
-        const sliced = sliceCustomSpritesheet(img, nextCfg);
-        customFramesRef.current = sliced;
-        setCustomFrames(sliced);
-        setSpriteConfig(nextCfg);
-      } catch {
-        setImportError('Erreur lors du chargement de la spritesheet.');
-      }
+    const unlockOnGesture = () => {
+      player.unlockAndPlay();
     };
-    reader.readAsDataURL(file);
-  }, []);
+    window.addEventListener('pointerdown', unlockOnGesture, { once: true });
+    window.addEventListener('keydown', unlockOnGesture, { once: true });
 
-  const handleConfigChange = useCallback((partial: Partial<SpritesheetConfig>) => {
-    setSpriteConfig((prev) => ({ ...prev, ...partial }));
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
+      player.dispose();
+      musicRef.current = null;
+    };
   }, []);
 
   const selectLevel = useCallback(
     (idx: number, startPlaying = true, broadcastIfHost = true) => {
       audioRef.current.unlock();
+      musicRef.current?.unlockAndPlay();
       keysRef.current.clear();
       jumpQueuedRef.current = false;
       const safeIdx = Math.max(0, Math.min(LEVEL_COUNT - 1, idx));
@@ -418,6 +361,7 @@ export default function App() {
 
   const startGame = useCallback(() => {
     audioRef.current.unlock();
+    musicRef.current?.unlockAndPlay();
     const w = worldRef.current;
     keysRef.current.clear();
     jumpQueuedRef.current = false;
@@ -465,6 +409,18 @@ export default function App() {
     audioRef.current.unlock();
     setMuted(audioRef.current.toggleMute());
   }, []);
+
+  const handleToggleMusicMute = useCallback(() => {
+    const nextMuted = musicRef.current
+      ? musicRef.current.toggleMute()
+      : !musicMuted;
+    setMusicMuted(nextMuted);
+    try {
+      localStorage.setItem(MUSIC_MUTED_KEY, nextMuted ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [musicMuted]);
 
   // Support `?autostart=1` query parameter and boot state
   useEffect(() => {
@@ -516,9 +472,13 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'KeyN') {
+        handleToggleMusicMute();
+        return;
+      }
+
       if (e.code === 'Escape') {
         if (anyOverlayOpenRef.current) {
-          setSpritePanelOpen(false);
           setLevelsOpen(false);
           setGamepadOpen(false);
           setMpOpen(false);
@@ -585,7 +545,14 @@ export default function App() {
       window.removeEventListener('blur', clearAllInputs);
       document.removeEventListener('visibilitychange', clearAllInputs);
     };
-  }, [handleFullRestart, handleInstantRespawn, selectLevel, startGame, togglePause]);
+  }, [
+    handleFullRestart,
+    handleInstantRespawn,
+    handleToggleMusicMute,
+    selectLevel,
+    startGame,
+    togglePause,
+  ]);
 
   // Keep recordLevelVictory ref fresh inside the isolated canvas loop
   const recordVictoryRef = useRef(recordLevelVictory);
@@ -710,6 +677,7 @@ export default function App() {
 
       if (pad.jumpJustPressed || pad.left || pad.right) {
         audioRef.current.unlock();
+        musicRef.current?.unlockAndPlay();
       }
 
       const rect = canvas.getBoundingClientRect();
@@ -768,7 +736,7 @@ export default function App() {
         world,
         {
           valkyrie: valkyrieFramesRef.current,
-          custom: customFramesRef.current,
+          custom: null,
           spriteConfig: spriteConfigRef.current,
           remotePlayers: mpRef.current?.getRemotePlayers(),
         },
@@ -804,50 +772,15 @@ export default function App() {
     };
   }, []);
 
-  const onWindowDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    if (e.dataTransfer.types.includes('Files')) {
-      setGlobalDragOver(true);
-    }
-  };
-
-  const onWindowDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setGlobalDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
-      handleImportFile(file);
-      setSpritePanelOpen(true);
-    }
-  };
-
   const hasNextLevel = hud.levelIndex + 1 < LEVEL_COUNT;
 
   return (
-    <div
-      className="relative w-full h-full overflow-hidden bg-[#5c94fc]"
-      onDragOver={onWindowDragOver}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setGlobalDragOver(false);
-      }}
-      onDrop={onWindowDrop}
-    >
+    <div className="relative w-full h-full overflow-hidden bg-[#5c94fc]">
       <canvas
         ref={canvasRef}
         data-testid="game-canvas"
         className="block w-full h-full"
       />
-
-      {globalDragOver && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e3a8a]/75 pointer-events-none">
-          <div className="pixel-panel rounded-2xl px-8 py-6 text-center">
-            <ImagePlus className="w-10 h-10 mx-auto mb-2 text-[#ea580c]" />
-            <div className="font-display text-2xl font-bold text-[#2b2118]">
-              Déposez votre spritesheet 16 frames
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ── PLAYING HUD ───────────────────────────────────────────────────── */}
       {hud.mode !== 'title' && (
@@ -985,13 +918,33 @@ export default function App() {
                 tabIndex={-1}
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  setSpritePanelOpen(true);
+                  handleToggleMusicMute();
                 }}
-                aria-label="Configurer la spritesheet"
-                className="arcade-btn h-10 px-2.5 rounded-lg bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                aria-label={musicMuted ? 'Activer la musique' : 'Couper la musique'}
+                aria-pressed={musicMuted}
+                title={
+                  musicMuted
+                    ? 'Activer la musique (N)'
+                    : `Couper la musique — ${musicTrackTitle} (N)`
+                }
+                className={`arcade-btn h-10 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  musicMuted
+                    ? 'bg-[#fecaca] hover:bg-[#fca5a5] text-[#7f1d1d]'
+                    : 'bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118]'
+                }`}
               >
-                <ImagePlus className="w-4 h-4 text-[#ea580c]" />
-                <span className="hidden md:inline">Sprites</span>
+                <span className="relative inline-flex items-center justify-center w-4 h-4">
+                  <Music className="w-4 h-4" />
+                  {musicMuted && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute w-5 h-0.5 bg-[#991b1b] -rotate-45 rounded-full"
+                    />
+                  )}
+                </span>
+                <span className="hidden md:inline">
+                  {musicMuted ? 'Musique off' : 'Musique'}
+                </span>
               </button>
 
               <button
@@ -1001,8 +954,14 @@ export default function App() {
                   e.currentTarget.blur();
                   handleToggleMute();
                 }}
-                aria-label={muted ? 'Activer le son' : 'Couper le son'}
-                className="arcade-btn w-10 h-10 rounded-lg bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118] flex items-center justify-center cursor-pointer"
+                aria-label={muted ? 'Activer les effets sonores' : 'Couper les effets sonores'}
+                aria-pressed={muted}
+                title={muted ? 'Activer les effets (M)' : 'Couper les effets (M)'}
+                className={`arcade-btn w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer ${
+                  muted
+                    ? 'bg-[#fecaca] hover:bg-[#fca5a5] text-[#7f1d1d]'
+                    : 'bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118]'
+                }`}
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
@@ -1181,12 +1140,30 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setSpritePanelOpen(true)}
-              aria-label="Importer ou ajuster la spritesheet"
-              className="arcade-btn px-3.5 py-2 rounded-lg bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={handleToggleMusicMute}
+              aria-label={musicMuted ? 'Activer la musique' : 'Couper la musique'}
+              aria-pressed={musicMuted}
+              title={
+                musicMuted
+                  ? 'Activer la musique (N)'
+                  : `Couper la musique — ${musicTrackTitle} (N)`
+              }
+              className={`arcade-btn px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                musicMuted
+                  ? 'bg-[#fecaca] hover:bg-[#fca5a5] text-[#7f1d1d]'
+                  : 'bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118]'
+              }`}
             >
-              <ImagePlus className="w-4 h-4 text-[#ea580c]" />
-              Spritesheet
+              <span className="relative inline-flex items-center justify-center w-4 h-4">
+                <Music className="w-4 h-4" />
+                {musicMuted && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute w-5 h-0.5 bg-[#991b1b] -rotate-45 rounded-full"
+                  />
+                )}
+              </span>
+              {musicMuted ? 'Musique off' : 'Musique'}
             </button>
           </div>
 
@@ -1428,17 +1405,6 @@ export default function App() {
         bindings={gamepadBindings}
         onBindingsChange={setGamepadBindings}
         onTestRumble={() => gamepadRef.current.rumble(260, 0.7, 0.85)}
-      />
-
-      <SpritesheetPanel
-        open={spritePanelOpen}
-        onClose={() => setSpritePanelOpen(false)}
-        config={spriteConfig}
-        onConfigChange={handleConfigChange}
-        onImportFile={handleImportFile}
-        valkyrieFrames={valkyrieFrames}
-        customFrames={customFrames}
-        importError={importError}
       />
 
       <MultiplayerModal

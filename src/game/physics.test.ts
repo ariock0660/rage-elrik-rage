@@ -16,6 +16,7 @@ import {
   peerIdFromCode,
   upsertRemotePlayer,
 } from './multiplayer';
+import { MUSIC_TRACKS, getNextTrackIndex } from './music';
 import { COYOTE_TIME, InputState, JUMP_BUFFER_TIME, PLAYER_VISUAL_H, PLAYER_VISUAL_W, RemotePlayerState, TILE_SIZE } from './types';
 
 const idleInput = (): InputState => ({
@@ -408,4 +409,49 @@ test('multiplayer room code, GitHub Pages detection, invite URL, and max-guest h
   assert.equal(map.size, 1);
   assert.equal(map.get('peer-1')?.x, 250);
   assert.equal(map.get('peer-1')?.lastUpdated, 1100);
+});
+
+test('all 20 levels feature real verticality (>=4 rows range) and keep elevated flags inside screen', () => {
+  for (let i = 0; i < 20; i++) {
+    const w = createInitialWorld(null, i);
+    const surfaceTiles = w.level.tiles.filter(
+      (t) => t.kind === 'grass' || t.kind === 'stone' || t.kind === 'crumble'
+    );
+    const rows = surfaceTiles.map((t) => t.y / TILE_SIZE);
+    const minRow = Math.min(...rows);
+    const maxRow = Math.max(...rows);
+    const spanRows = maxRow - minRow;
+    assert.ok(
+      spanRows >= 4,
+      `Level ${i + 1} should have real vertical range (>=4 rows), got ${spanRows} (min=${minRow}, max=${maxRow})`
+    );
+    assert.ok(
+      w.level.goal.y - w.level.goal.poleHeight >= 20,
+      `Level ${i + 1} goal pole clips above screen top (y=${w.level.goal.y}, pole=${w.level.goal.poleHeight})`
+    );
+    assert.ok(
+      w.level.checkpoint.y >= 5 * TILE_SIZE && w.level.checkpoint.y <= 14 * TILE_SIZE,
+      `Level ${i + 1} checkpoint Y out of bounds: ${w.level.checkpoint.y}`
+    );
+    // Verify spawn lands solidly on ground regardless of startRow
+    w.mode = 'playing';
+    for (let f = 0; f < 15; f++) {
+      stepWorld(w, idleInput(), 1 / 60, 1024);
+    }
+    assert.equal(w.player.dead, false, `Level ${i + 1} spawn must not die`);
+    assert.equal(w.player.grounded, true, `Level ${i + 1} spawn must stand on solid terrain`);
+  }
+});
+
+test('music playlist includes all 3 relative MP3 tracks and loops 0 -> 1 -> 2 -> 0', () => {
+  assert.equal(MUSIC_TRACKS.length, 3);
+  for (const track of MUSIC_TRACKS) {
+    assert.ok(track.src.startsWith('./assets/aistudio/'), `Expected relative path: ${track.src}`);
+    assert.ok(track.src.endsWith('.mp3'), `Expected .mp3 extension: ${track.src}`);
+    assert.ok(track.title.length > 0);
+  }
+  assert.equal(getNextTrackIndex(0, 3), 1);
+  assert.equal(getNextTrackIndex(1, 3), 2);
+  assert.equal(getNextTrackIndex(2, 3), 0);
+  assert.equal(getNextTrackIndex(0, 0), 0);
 });
