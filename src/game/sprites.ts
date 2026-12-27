@@ -472,3 +472,114 @@ export function drawPlaceholderCharacter(
 
   ctx.restore();
 }
+
+const tintedFramesCache = new WeakMap<ActionFrames, Map<string, ActionFrames>>();
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, '');
+  if (clean.length !== 6) return null;
+  const n = Number.parseInt(clean, 16);
+  if (Number.isNaN(n)) return null;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function recolorProcessedFrame(
+  src: ProcessedFrame,
+  targetRgb: [number, number, number]
+): ProcessedFrame {
+  const c = document.createElement('canvas');
+  c.width = src.w;
+  c.height = src.h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(src.canvas, 0, 0);
+
+  const img = ctx.getImageData(0, 0, src.w, src.h);
+  const data = img.data;
+  const [tr, tg, tb] = targetRgb;
+  const topY = src.trimY;
+  const hSpan = Math.max(1, src.trimH);
+
+  for (let y = src.trimY; y < src.trimY + src.trimH; y++) {
+    const relY = (y - topY) / hSpan;
+    for (let x = src.trimX; x < src.trimX + src.trimW; x++) {
+      const p = (y * src.w + x) * 4;
+      const a = data[p + 3];
+      if (a < 40) continue;
+
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max - min;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+      // Preserve crisp black outlines & bright white fur / sclera / horn shine
+      if (lum < 44 || (lum > 208 && sat < 45)) continue;
+      // Preserve warm pale peach face/hands
+      if (r > 208 && g > 162 && b > 130 && r >= g && g >= b - 10) continue;
+      // Preserve golden blonde hair
+      if (r > 175 && g > 138 && r - b > 40) continue;
+      // Preserve bright blue eyes on the upper head
+      if (relY < 0.58 && b > r + 26 && b > g + 6) continue;
+
+      // Recolor low-saturation slate/taupe tunic, sleeves, headband & pants
+      const isNeutralArmor = sat <= 50 && lum >= 44 && lum <= 205;
+      const isBodyGarment = relY >= 0.54 && lum >= 44 && lum <= 190 && r - b < 62;
+      if (!isNeutralArmor && !isBodyGarment) continue;
+
+      // Smooth luminance-preserving colorize so original shading stays rich
+      const shade = Math.max(0.28, Math.min(1.42, lum / 128));
+      const nr = Math.min(255, Math.round(tr * shade));
+      const ng = Math.min(255, Math.round(tg * shade));
+      const nb = Math.min(255, Math.round(tb * shade));
+      const blend = 0.82;
+      data[p] = Math.round(r * (1 - blend) + nr * blend);
+      data[p + 1] = Math.round(g * (1 - blend) + ng * blend);
+      data[p + 2] = Math.round(b * (1 - blend) + nb * blend);
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  return {
+    canvas: c,
+    w: src.w,
+    h: src.h,
+    trimX: src.trimX,
+    trimY: src.trimY,
+    trimW: src.trimW,
+    trimH: src.trimH,
+  };
+}
+
+/**
+ * Returns a cached outfit-tinted clone of an ActionFrames spritesheet.
+ * If tintHex is empty/null, returns the original untouched frames immediately.
+ */
+export function getTintedActionFrames(
+  base: ActionFrames,
+  tintHex?: string | null
+): ActionFrames {
+  if (!tintHex) return base;
+  const key = tintHex.trim().toLowerCase();
+  const rgb = parseHexRgb(key);
+  if (!rgb) return base;
+
+  let perColor = tintedFramesCache.get(base);
+  if (!perColor) {
+    perColor = new Map<string, ActionFrames>();
+    tintedFramesCache.set(base, perColor);
+  }
+  const existing = perColor.get(key);
+  if (existing) return existing;
+
+  const tinted: ActionFrames = {
+    run: base.run.map((f) => recolorProcessedFrame(f, rgb)),
+    jump: base.jump.map((f) => recolorProcessedFrame(f, rgb)),
+    doubleJump: base.doubleJump.map((f) => recolorProcessedFrame(f, rgb)),
+    turn: base.turn.map((f) => recolorProcessedFrame(f, rgb)),
+  };
+  perColor.set(key, tinted);
+  return tinted;
+}
+

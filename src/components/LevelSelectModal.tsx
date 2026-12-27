@@ -1,11 +1,15 @@
 import React from 'react';
-import { Check, Flame, X } from 'lucide-react';
-import { LEVEL_METAS, LevelMeta } from '../game/level';
+import { Check, Flame, Wind, X } from 'lucide-react';
+import { LEVEL_METAS, LevelMeta, getEffectiveSpeed } from '../game/level';
+import { Difficulty } from '../game/types';
+import { DifficultySelector } from './DifficultySelector';
 
 interface LevelSelectModalProps {
   open: boolean;
   onClose: () => void;
   currentLevel: number;
+  difficulty: Difficulty;
+  onDifficultyChange: (difficulty: Difficulty) => void;
   completedLevels: number[];
   bestTimes: Record<number, number>;
   onSelectLevel: (index: number) => void;
@@ -15,14 +19,17 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
   open,
   onClose,
   currentLevel,
+  difficulty,
+  onDifficultyChange,
   completedLevels,
   bestTimes,
   onSelectLevel,
 }) => {
   if (!open) return null;
 
-  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground);
+  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground && !m.freefall);
   const undergroundLevels = LEVEL_METAS.filter((m) => m.underground);
+  const freefallLevels = LEVEL_METAS.filter((m) => m.freefall);
 
   const renderGrid = (levels: LevelMeta[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -40,6 +47,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 ? 'bg-[#fde047] hover:bg-[#facc15]'
                 : done
                 ? 'bg-[#dcfce7] hover:bg-[#bbf7d0]'
+                : meta.freefall
+                ? 'bg-[#e0f2fe] hover:bg-[#bae6fd]'
                 : meta.underground
                 ? 'bg-[#f1f5f9] hover:bg-[#e2e8f0]'
                 : 'bg-white hover:bg-[#fef3c7]'
@@ -58,6 +67,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 </span>
               ) : meta.underground ? (
                 <Flame className="w-4 h-4 text-[#ea580c] shrink-0" aria-hidden="true" />
+              ) : meta.freefall ? (
+                <Wind className="w-4 h-4 text-[#0284c7] shrink-0" aria-hidden="true" />
               ) : null}
             </div>
 
@@ -74,7 +85,11 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 </div>
               ) : meta.scrollSpeed ? (
                 <div className="text-[10px] font-mono-num font-semibold text-[#c2410c] mt-0.5">
-                  {meta.scrollSpeed} px/s
+                  {getEffectiveSpeed(meta.scrollSpeed, difficulty, 'scroll')} px/s
+                </div>
+              ) : meta.fallSpeed ? (
+                <div className="text-[10px] font-mono-num font-semibold text-[#0369a1] mt-0.5">
+                  ↓ {getEffectiveSpeed(meta.fallSpeed, difficulty, 'fall')} px/s
                 </div>
               ) : null}
             </div>
@@ -96,30 +111,38 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
         className="pixel-panel rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 text-[#2b2118]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between pb-3 mb-4 border-b-2 border-[#2b2118]/15">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b-2 border-[#2b2118]/15">
           <div>
             <h2 className="font-display text-2xl font-bold leading-tight">
-              Les 20 niveaux
+              Les {LEVEL_METAS.length} niveaux
             </h2>
             <p className="text-xs text-[#6b5642]">
               {completedLevels.length} / {LEVEL_METAS.length} terminé
               {completedLevels.length > 1 ? 's' : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer la sélection de niveaux"
-            className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#f3e8d2] hover:bg-[#e7d6b5] border-2 border-[#2b2118] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2.5">
+            <DifficultySelector
+              value={difficulty}
+              onChange={onDifficultyChange}
+              variant="onLight"
+              showDescription={false}
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer la sélection de niveaux"
+              className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#f3e8d2] hover:bg-[#e7d6b5] border-2 border-[#2b2118] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="space-y-5">
           <div>
             <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#6b5642] mb-2">
-              Surface (1–10)
+              Monde 1 · Surface (1–10)
             </h3>
             {renderGrid(surfaceLevels)}
           </div>
@@ -127,9 +150,17 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
           <div>
             <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#c2410c] mb-2 inline-flex items-center gap-1.5">
               <Flame className="w-3.5 h-3.5" />
-              Sous-sol · Auto-scroll (11–20)
+              Monde 2 · Sous-sol · Auto-scroll (11–20)
             </h3>
             {renderGrid(undergroundLevels)}
+          </div>
+
+          <div>
+            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0369a1] mb-2 inline-flex items-center gap-1.5">
+              <Wind className="w-3.5 h-3.5" />
+              Monde 3 · Chute libre · Blocs pic (21–30)
+            </h3>
+            {renderGrid(freefallLevels)}
           </div>
         </div>
       </div>

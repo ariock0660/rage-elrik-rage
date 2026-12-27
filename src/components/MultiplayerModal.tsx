@@ -6,6 +6,8 @@ import {
   Link2,
   LogOut,
   Play,
+  Shield,
+  ShieldOff,
   Users,
   Wifi,
   X,
@@ -18,6 +20,8 @@ import {
   buildInviteUrl,
   normalizeRoomCode,
 } from '../game/multiplayer';
+import { OutfitColorOption } from '../game/types';
+import { OutfitColorPicker } from './OutfitColorPicker';
 
 interface MultiplayerModalProps {
   open: boolean;
@@ -25,6 +29,10 @@ interface MultiplayerModalProps {
   snapshot: MpSnapshot;
   playerName: string;
   onPlayerNameChange: (name: string) => void;
+  outfitId: string;
+  onOutfitChange: (option: OutfitColorOption) => void;
+  collisionsEnabled: boolean;
+  onCollisionsChange: (enabled: boolean) => void;
   initialJoinCode?: string;
   currentLevel: number;
   onHostRoom: (name: string, levelIndex: number) => void;
@@ -39,6 +47,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   snapshot,
   playerName,
   onPlayerNameChange,
+  outfitId,
+  onOutfitChange,
+  collisionsEnabled,
+  onCollisionsChange,
   initialJoinCode = '',
   currentLevel,
   onHostRoom,
@@ -178,6 +190,36 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 placeholder="Ex : Elrik"
                 className="w-full h-11 px-3 rounded-lg bg-white border-2 border-[#2b2118] font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[#0284c7]"
               />
+            </div>
+
+            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/25 p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
+              <div className="flex flex-col items-center sm:items-end gap-1">
+                <div className="text-[11px] font-bold text-[#5c4835]">Mode (Hôte)</div>
+                <button
+                  type="button"
+                  data-testid="mp-collisions-toggle"
+                  aria-pressed={collisionsEnabled}
+                  onClick={() => onCollisionsChange(!collisionsEnabled)}
+                  className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    collisionsEnabled
+                      ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
+                      : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
+                  }`}
+                >
+                  {collisionsEnabled ? (
+                    <>
+                      <Shield className="w-3.5 h-3.5" />
+                      Avec collisions
+                    </>
+                  ) : (
+                    <>
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      Sans collisions
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -338,6 +380,56 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </div>
             </div>
 
+            {/* Outfit color & Collisions mode live controls */}
+            <div className="rounded-xl bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <OutfitColorPicker value={outfitId} onChange={onOutfitChange} variant="onLight" />
+              {isHost ? (
+                <button
+                  type="button"
+                  data-testid="mp-collisions-toggle"
+                  aria-pressed={snapshot.collisionsEnabled}
+                  onClick={() => onCollisionsChange(!snapshot.collisionsEnabled)}
+                  className={`arcade-btn px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                    snapshot.collisionsEnabled
+                      ? 'bg-[#f97316] hover:bg-[#fb923c] text-white hud-text-stroke-sm'
+                      : 'bg-white hover:bg-[#e2e8f0] text-[#334155]'
+                  }`}
+                >
+                  {snapshot.collisionsEnabled ? (
+                    <>
+                      <Shield className="w-3.5 h-3.5" />
+                      Avec collisions
+                    </>
+                  ) : (
+                    <>
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      Sans collisions
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div
+                  className={`px-2.5 py-1 rounded-lg border-2 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                    snapshot.collisionsEnabled
+                      ? 'bg-[#ffedd5] border-[#ea580c] text-[#9a3412]'
+                      : 'bg-white border-[#2b2118]/25 text-[#475569]'
+                  }`}
+                >
+                  {snapshot.collisionsEnabled ? (
+                    <>
+                      <Shield className="w-3.5 h-3.5" />
+                      Collisions : ON
+                    </>
+                  ) : (
+                    <>
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      Sans collisions
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Host launch controls vs Guest waiting hint */}
             {isHost ? (
               <div className="space-y-2.5 pt-2 border-t-2 border-[#2b2118]/15">
@@ -356,7 +448,13 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   >
                     {LEVEL_METAS.map((m) => (
                       <option key={m.index} value={m.index}>
-                        {m.index + 1}. {m.name} ({m.underground ? `Sous-sol ${m.scrollSpeed} px/s` : m.difficulty})
+                        {m.index + 1}. {m.name} (
+                        {m.freefall
+                          ? `Chute libre ${m.fallSpeed} px/s`
+                          : m.underground
+                          ? `Sous-sol ${m.scrollSpeed} px/s`
+                          : m.difficulty}
+                        )
                       </option>
                     ))}
                   </select>

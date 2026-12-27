@@ -1,11 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialWorld, getHudSnapshot, respawnPlayer, stepWorld } from './physics';
+import {
+  createInitialWorld,
+  getHudSnapshot,
+  resolveRemotePlayerCollisions,
+  respawnPlayer,
+  stepWorld,
+} from './physics';
+import { buildLevel, getEffectiveSpeed } from './level';
 import { createEmptyGamepadPrev, mapGamepadState, selectActiveGamepad } from './gamepad';
 import {
+  InterpolatedRemoteEntry,
   MAX_GUESTS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  advanceRemoteInterpolation,
   buildInviteUrl,
   canAcceptGuest,
   generateRoomCode,
@@ -16,8 +25,19 @@ import {
   peerIdFromCode,
   upsertRemotePlayer,
 } from './multiplayer';
+import { LEVEL_COUNT } from './level';
 import { MUSIC_TRACKS, getNextTrackIndex } from './music';
-import { COYOTE_TIME, InputState, JUMP_BUFFER_TIME, PLAYER_VISUAL_H, PLAYER_VISUAL_W, RemotePlayerState, TILE_SIZE } from './types';
+import {
+  COYOTE_TIME,
+  FREEFALL_SHAFT_WIDTH,
+  InputState,
+  OUTFIT_COLORS,
+  JUMP_BUFFER_TIME,
+  PLAYER_VISUAL_H,
+  PLAYER_VISUAL_W,
+  RemotePlayerState,
+  TILE_SIZE,
+} from './types';
 
 const idleInput = (): InputState => ({
   left: false,
@@ -455,3 +475,311 @@ test('music playlist includes all 3 relative MP3 tracks and loops 0 -> 1 -> 2 ->
   assert.equal(getNextTrackIndex(2, 3), 0);
   assert.equal(getNextTrackIndex(0, 0), 0);
 });
+
+test('all 10 World 3 free-fall levels (21–30) escalate fall speed, contain spike blocks, and keep drop start safe', () => {
+  assert.equal(LEVEL_COUNT, 30);
+  let prevFall = 0;
+  for (let i = 20; i < 30; i++) {
+    const w = createInitialWorld(null, i);
+    w.mode = 'playing';
+    assert.equal(w.level.freefall, true, `Level ${i + 1} must be freefall`);
+    assert.equal(w.level.underground, false, `Level ${i + 1} must not be underground`);
+    assert.equal(w.level.shaftWidth, FREEFALL_SHAFT_WIDTH);
+    assert.ok(w.level.fallSpeed > prevFall, `Level ${i + 1} fallSpeed must strictly increase`);
+    prevFall = w.level.fallSpeed;
+    assert.ok(w.level.spikeBlocks.length >= 15, `Level ${i + 1} must contain ample spike blocks`);
+    assert.ok(w.level.goal.y > w.level.checkpoint.y + 800, `Level ${i + 1} goal must sit well below checkpoint`);
+
+    // Must survive at least 2.0s of free-fall with zero input
+    for (let f = 0; f < 120; f++) {
+      stepWorld(w, idleInput(), 1 / 60, 1024);
+    }
+    assert.equal(w.player.dead, false, `Level ${i + 1} free-fall start must survive 2s without input`);
+    assert.ok(w.player.y > w.level.spawnY + 300, `Level ${i + 1} player must be actively falling`);
+    assert.ok(w.cameraY > 0, `Level ${i + 1} vertical camera must follow descent`);
+  }
+});
+
+test('free-fall mode kills player immediately upon touching any spike block', () => {
+  const w = createInitialWorld(null, 20);
+  w.mode = 'playing';
+  const sb = w.level.spikeBlocks[0];
+  w.player.x = sb.x + sb.w / 2 - w.player.w / 2;
+  w.player.y = sb.y + sb.h / 2 - w.player.h / 2;
+  stepWorld(w, idleInput(), 1 / 60, 1024);
+  assert.equal(w.player.dead, true, 'Touching a spike block must kill the player immediately');
+  assert.equal(w.deaths, 1);
+});
+
+test('free-fall supports horizontal shaft clamping, air-brake slowing, and dive speed boost', () => {
+  const base = createInitialWorld(null, 20);
+  const braked = createInitialWorld(null, 20);
+  const dived = createInitialWorld(null, 20);
+  base.mode = braked.mode = dived.mode = 'playing';
+
+  for (let i = 0; i < 45; i++) {
+    stepWorld(base, idleInput(), 1 / 60, 1024);
+    stepWorld(braked, { left: false, right: false, jumpHeld: true, jumpJustPressed: false }, 1 / 60, 1024);
+    stepWorld(dived, { left: false, right: false, jumpHeld: false, jumpJustPressed: false, down: true }, 1 / 60, 1024);
+  }
+  assert.ok(braked.player.y < base.player.y - 40, 'Air-brake must slow vertical fall');
+  assert.ok(dived.player.y > base.player.y + 40, 'Dive must accelerate vertical fall');
+
+  // Clamp cleanly against left shaft wall
+  for (let i = 0; i < 120; i++) {
+    stepWorld(base, { left: true, right: false, jumpHeld: false, jumpJustPressed: false }, 1 / 60, 1024);
+  }
+  assert.ok(base.player.x >= 6 && base.player.x <= 12);
+});
+
+test('free-fall checkpoint respawn stays safe and reaching bottom floor triggers victory', () => {
+  const w = createInitialWorld(null, 20);
+  w.mode = 'playing';
+  w.player.y = w.level.checkpoint.y - w.player.h + 10;
+  stepWorld(w, idleInput(), 1 / 60, 1024);
+  assert.equal(w.checkpointReached, true);
+
+  respawnPlayer(w, true);
+  assert.equal(w.player.dead, false);
+  for (let f = 0; f < 45; f++) {
+    stepWorld(w, idleInput(), 1 / 60, 1024);
+  }
+  assert.equal(w.player.dead, false, 'Mid-shaft checkpoint respawn must remain safe');
+
+  // Reaching bottom arrival floor triggers victory & 100% progress
+  w.player.y = w.level.goal.y - w.player.h + 4;
+  stepWorld(w, idleInput(), 1 / 60, 1024);
+  assert.equal(w.mode, 'victory');
+  assert.equal(getHudSnapshot(w).progressPct, 100);
+});
+
+test('all 10 World 3 free-fall levels have compact spike blocks and guaranteed passable gaps', () => {
+  for (let i = 20; i < 30; i++) {
+    const level = buildLevel(i, 'max');
+    const shaftW = level.shaftWidth;
+    const minPassableGap = 3.4 * 48; // 163.2px (player hitbox is only 24px!)
+
+    // Every individual block must stay compact (no giant wall slabs)
+    for (const sb of level.spikeBlocks) {
+      assert.ok(
+        sb.w <= 3.1 * 48 + 0.1,
+        `Level ${i + 1} block too wide: ${sb.w}px`
+      );
+      assert.ok(
+        sb.h <= 48 + 0.1,
+        `Level ${i + 1} block too tall: ${sb.h}px`
+      );
+      // Troll slide must never seal the whole shaft
+      if (sb.trollShiftX !== undefined) {
+        const finalX = Math.max(0, Math.min(shaftW - sb.w, sb.origX + sb.trollShiftX));
+        const leftFree = finalX;
+        const rightFree = shaftW - (finalX + sb.w);
+        assert.ok(
+          Math.max(leftFree, rightFree) >= minPassableGap,
+          `Level ${i + 1} troll block leaves too little space`
+        );
+      }
+    }
+
+    // Check every row at worst-case horizontal expansion (pinch gates fully inward!)
+    const rows = new Map<number, typeof level.spikeBlocks>();
+    for (const sb of level.spikeBlocks) {
+      const key = Math.round(sb.origY / 24);
+      const list = rows.get(key) ?? [];
+      list.push(sb);
+      rows.set(key, list);
+    }
+
+    for (const [key, blocks] of rows.entries()) {
+      // Sample worst-case pinch instant (t across full cycle)
+      let worstMaxGap = shaftW;
+      const samples = blocks.some((b) => b.moveAmpX !== 0) ? 24 : 1;
+      for (let s = 0; s < samples; s++) {
+        const phase = (s / samples) * Math.PI * 2;
+        const intervals: [number, number][] = blocks.map((b) => {
+          const offset = b.moveAmpX ? Math.sin(phase + b.movePhase) * b.moveAmpX : 0;
+          const x = Math.max(0, Math.min(shaftW - b.w, b.origX + offset));
+          return [x, x + b.w];
+        });
+        intervals.sort((a, b) => a[0] - b[0]);
+        let cursor = 0;
+        let maxGap = 0;
+        for (const [a, b] of intervals) {
+          if (a - cursor > maxGap) maxGap = a - cursor;
+          if (b > cursor) cursor = b;
+        }
+        if (shaftW - cursor > maxGap) maxGap = shaftW - cursor;
+        if (maxGap < worstMaxGap) worstMaxGap = maxGap;
+      }
+      assert.ok(
+        worstMaxGap >= minPassableGap,
+        `Level ${i + 1} row ${key} worst-case gap ${worstMaxGap.toFixed(1)}px < ${minPassableGap}px`
+      );
+    }
+  }
+});
+
+test('difficulty system keeps max untouched and scales traps/speeds down for normal and easy', () => {
+  // World 1 (Surface)
+  const w1Max = buildLevel(0, 'max');
+  const w1Norm = buildLevel(0, 'normal');
+  const w1Easy = buildLevel(0, 'easy');
+  const countSurfaceTraps = (l: typeof w1Max) =>
+    l.spikes.length +
+    l.fallingBlocks.length +
+    l.tiles.filter((t) => t.kind === 'crumble' || t.kind === 'invisible').length;
+
+  assert.ok(countSurfaceTraps(w1Easy) < countSurfaceTraps(w1Norm), 'World 1 easy < normal traps');
+  assert.ok(countSurfaceTraps(w1Norm) < countSurfaceTraps(w1Max), 'World 1 normal < max traps');
+
+  // Ensure no dangling trap coins when falling blocks are thinned
+  for (const lvl of [w1Norm, w1Easy]) {
+    const reqCoins = new Set(lvl.fallingBlocks.map((b) => b.requireCoinId).filter((x) => x !== undefined));
+    for (const c of lvl.coins) {
+      if (c.kind === 'trap') {
+        assert.ok(reqCoins.has(c.id), `Trap coin ${c.id} has no matching falling block`);
+      }
+    }
+  }
+
+  // World 2 (Underground auto-scroll)
+  const w2Max = buildLevel(19, 'max');
+  const w2Norm = buildLevel(19, 'normal');
+  const w2Easy = buildLevel(19, 'easy');
+  assert.equal(w2Max.scrollSpeed, getEffectiveSpeed(w2Max.scrollSpeed, 'max', 'scroll'));
+  assert.ok(w2Easy.scrollSpeed < w2Norm.scrollSpeed && w2Norm.scrollSpeed < w2Max.scrollSpeed);
+  assert.ok(w2Easy.spikes.length < w2Norm.spikes.length && w2Norm.spikes.length < w2Max.spikes.length);
+
+  // World 3 (Free-fall)
+  const w3Max = buildLevel(29, 'max');
+  const w3Norm = buildLevel(29, 'normal');
+  const w3Easy = buildLevel(29, 'easy');
+  assert.ok(w3Easy.fallSpeed < w3Norm.fallSpeed && w3Norm.fallSpeed < w3Max.fallSpeed);
+  assert.ok(
+    w3Easy.spikeBlocks.length < w3Norm.spikeBlocks.length &&
+      w3Norm.spikeBlocks.length < w3Max.spikeBlocks.length,
+    'World 3 block counts must strictly decrease: easy < normal < max'
+  );
+  assert.equal(
+    w3Easy.spikeBlocks.filter((sb) => sb.trollShiftX !== undefined).length,
+    0,
+    'Easy mode must disable surprise troll slides in World 3'
+  );
+
+  // Default world state uses 'max'
+  const defaultWorld = createInitialWorld(null, 29);
+  assert.equal(defaultWorld.difficulty, 'max');
+  assert.equal(getHudSnapshot(defaultWorld).difficulty, 'max');
+  assert.equal(defaultWorld.level.spikeBlocks.length, w3Max.spikeBlocks.length);
+});
+
+function makeRemoteFriend(overrides: Partial<RemotePlayerState> = {}): RemotePlayerState {
+  return {
+    id: 'friend-1',
+    name: 'Ami',
+    color: '#34d399',
+    tintHex: '#34d399',
+    seq: 1,
+    x: 100,
+    y: 500,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    grounded: true,
+    action: 'run',
+    animTime: 0,
+    idleTime: 0,
+    runDist: 0,
+    skidTimer: 0,
+    skidMaxDuration: 0.34,
+    dead: false,
+    deathRot: 0,
+    deaths: 0,
+    progressPct: 10,
+    levelIndex: 0,
+    finished: false,
+    finishTime: null,
+    lastUpdated: 1000,
+    ...overrides,
+  };
+}
+
+test('multiplayer discards stale out-of-order seq packets and smoothly interpolates movement', () => {
+  const remoteMap = new Map<string, RemotePlayerState>();
+  const interpMap = new Map<string, InterpolatedRemoteEntry>();
+
+  upsertRemotePlayer(remoteMap, makeRemoteFriend({ seq: 10, x: 200, vx: 120 }), 1000);
+  // Stale packet with seq 9 must be discarded!
+  upsertRemotePlayer(remoteMap, makeRemoteFriend({ seq: 9, x: 80, vx: 0 }), 1010);
+  assert.equal(remoteMap.get('friend-1')?.x, 200);
+  assert.equal(remoteMap.get('friend-1')?.seq, 10);
+
+  // Initial snap
+  advanceRemoteInterpolation(interpMap, remoteMap, 'local', 1 / 60, 1000);
+  assert.equal(interpMap.get('friend-1')?.renderX, 200);
+
+  // Newer packet slightly ahead -> should smoothly blend, not teleport all at once
+  upsertRemotePlayer(remoteMap, makeRemoteFriend({ seq: 11, x: 240, vx: 120 }), 1033);
+  advanceRemoteInterpolation(interpMap, remoteMap, 'local', 1 / 60, 1033);
+  const midX = interpMap.get('friend-1')?.renderX ?? 0;
+  assert.ok(midX > 200 && midX < 240, `Expected smooth glide between 200 and 240, got ${midX}`);
+
+  // Huge respawn jump (> 180px) must snap immediately
+  upsertRemotePlayer(remoteMap, makeRemoteFriend({ seq: 12, x: 600, vx: 0 }), 1066);
+  advanceRemoteInterpolation(interpMap, remoteMap, 'local', 1 / 60, 1066);
+  assert.equal(interpMap.get('friend-1')?.renderX, 600);
+});
+
+test('multiplayer collisions toggle supports ghost pass-through, head bounce, and side bump', () => {
+  // Ghost mode (disabled) produces zero hits and zero displacement
+  const wGhost = createInitialWorld(null, 0);
+  wGhost.mode = 'playing';
+  const startX = wGhost.player.x;
+  const friendOnSameSpot = makeRemoteFriend({ x: startX, y: wGhost.player.y, levelIndex: 0 });
+  assert.equal(resolveRemotePlayerCollisions(wGhost, [friendOnSameSpot], false), 0);
+  assert.equal(wGhost.player.x, startX);
+
+  // Side bump in platformer (enabled)
+  const wBump = createInitialWorld(null, 0);
+  wBump.mode = 'playing';
+  const friendRight = makeRemoteFriend({
+    x: wBump.player.x + 12,
+    y: wBump.player.y,
+    levelIndex: 0,
+  });
+  const bumpHits = resolveRemotePlayerCollisions(wBump, [friendRight], true);
+  assert.equal(bumpHits, 1);
+  assert.ok(wBump.player.vx < -100, 'Side collision must push local player left');
+
+  // Head-stomp bounce off a friend
+  const wStomp = createInitialWorld(null, 0);
+  wStomp.mode = 'playing';
+  wStomp.player.vy = 180;
+  const friendBelow = makeRemoteFriend({
+    x: wStomp.player.x,
+    y: wStomp.player.y + wStomp.player.h - 6,
+    levelIndex: 0,
+  });
+  assert.equal(resolveRemotePlayerCollisions(wStomp, [friendBelow], true), 1);
+  assert.ok(wStomp.player.vy < -300, 'Head stomp must bounce local player upward');
+
+  // Dead or different-level friends never collide
+  assert.equal(
+    resolveRemotePlayerCollisions(wBump, [makeRemoteFriend({ x: wBump.player.x, y: wBump.player.y, dead: true })], true),
+    0
+  );
+  assert.equal(
+    resolveRemotePlayerCollisions(wBump, [makeRemoteFriend({ x: wBump.player.x, y: wBump.player.y, levelIndex: 2 })], true),
+    0
+  );
+});
+
+test('outfit color palette contains classic untouched preset plus distinct tints', () => {
+  assert.ok(OUTFIT_COLORS.length >= 6);
+  const classic = OUTFIT_COLORS.find((c) => c.id === 'classic');
+  assert.ok(classic && classic.tintHex === null);
+  const tintedIds = new Set(OUTFIT_COLORS.filter((c) => c.tintHex !== null).map((c) => c.id));
+  assert.ok(tintedIds.size >= 5);
+});
+
+

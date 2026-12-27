@@ -3,6 +3,12 @@ export const WORLD_ROWS = 15;
 export const WORLD_HEIGHT = WORLD_ROWS * TILE_SIZE; // 720
 export const GROUND_ROW = 12;
 export const GROUND_Y = GROUND_ROW * TILE_SIZE; // 576
+export const FREEFALL_SHAFT_WIDTH = 720; // 15 tiles wide vertical drop shaft
+export const FREEFALL_MOVE_SPEED = 390;
+export const FREEFALL_ACCEL = 3200;
+export const FREEFALL_DECEL = 2600;
+export const FREEFALL_BRAKE_MULT = 0.56;
+export const FREEFALL_DIVE_MULT = 1.48;
 
 // Player physics constants
 export const PLAYER_VISUAL_W = 54;
@@ -33,6 +39,8 @@ export const TURN_DURATION = 0.24;
 export const RESPAWN_DELAY = 0.52;
 
 export type GameMode = 'title' | 'playing' | 'paused' | 'victory';
+
+export type Difficulty = 'easy' | 'normal' | 'max';
 
 export type PlayerAction = 'run' | 'jump' | 'doubleJump' | 'turn';
 
@@ -111,6 +119,25 @@ export interface MovingPlatform {
   oscDir: number;
   vx: number;
   vy: number;
+}
+
+export interface SpikeBlock {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  origX: number;
+  origY: number;
+  // Optional horizontal oscillation / troll slide motion
+  moveAmpX: number;
+  moveSpeed: number;
+  movePhase: number;
+  // Optional surprise slide-in triggered as player approaches vertically
+  trollTriggerDist?: number;
+  trollShiftX?: number;
+  trollTriggered?: boolean;
+  trollProgress?: number;
 }
 
 export interface Coin {
@@ -235,6 +262,7 @@ export interface InputState {
   right: boolean;
   jumpHeld: boolean;
   jumpJustPressed: boolean;
+  down?: boolean;
 }
 
 export interface LevelTheme {
@@ -252,12 +280,16 @@ export interface LevelData {
   theme: LevelTheme;
   underground: boolean;
   scrollSpeed: number; // px/s (0 = no forced scroll)
+  freefall: boolean;
+  fallSpeed: number; // px/s vertical descent speed (World 3)
+  shaftWidth: number; // Used for free-fall vertical shafts
   width: number;
   height: number;
   spawnX: number;
   spawnY: number;
   tiles: Tile[];
   spikes: Spike[];
+  spikeBlocks: SpikeBlock[];
   fallingBlocks: FallingBlock[];
   platforms: MovingPlatform[];
   coins: Coin[];
@@ -268,6 +300,7 @@ export interface LevelData {
 
 export interface WorldState {
   mode: GameMode;
+  difficulty: Difficulty;
   levelIndex: number;
   level: LevelData;
   player: Player;
@@ -277,6 +310,7 @@ export interface WorldState {
   coinsCollected: number;
   trapsTriggered: number;
   cameraX: number;
+  cameraY: number;
   chaseX: number; // Left deadly auto-scroll wall X (used on underground levels)
   scrollGraceTimer: number; // Brief pause before auto-scroll starts creeping
   shakeTrauma: number;
@@ -293,11 +327,14 @@ export interface WorldState {
 
 export interface HudSnapshot {
   mode: GameMode;
+  difficulty: Difficulty;
   levelIndex: number;
   levelName: string;
   levelDifficulty: string;
   isUnderground: boolean;
+  isFreefall: boolean;
   scrollSpeed: number;
+  fallSpeed: number;
   chaseClose: boolean;
   displayDeaths: number;
   realDeaths: number;
@@ -326,6 +363,26 @@ export interface SpritesheetConfig {
   customImageName: string | null;
 }
 
+// ── Character Outfit Color Presets ──────────────────────────────────────────
+
+export interface OutfitColorOption {
+  id: string;
+  label: string;
+  hex: string; // Badge / ring / swatch color
+  tintHex: string | null; // null keeps original untouched Valkyrie outfit
+}
+
+export const OUTFIT_COLORS: OutfitColorOption[] = [
+  { id: 'classic', label: 'Classique', hex: '#cbd5e1', tintHex: null },
+  { id: 'sky', label: 'Bleu ciel', hex: '#38bdf8', tintHex: '#38bdf8' },
+  { id: 'emerald', label: 'Émeraude', hex: '#34d399', tintHex: '#34d399' },
+  { id: 'crimson', label: 'Rouge', hex: '#fb7185', tintHex: '#f43f5e' },
+  { id: 'pink', label: 'Rose', hex: '#f472b6', tintHex: '#ec4899' },
+  { id: 'amber', label: 'Or', hex: '#fbbf24', tintHex: '#f59e0b' },
+  { id: 'violet', label: 'Violet', hex: '#a78bfa', tintHex: '#8b5cf6' },
+  { id: 'orange', label: 'Orange', hex: '#fb923c', tintHex: '#f97316' },
+];
+
 // ── WebRTC P2P Multiplayer (PeerJS) ─────────────────────────────────────────
 
 export type MpRole = 'none' | 'host' | 'guest';
@@ -335,6 +392,7 @@ export interface MpPlayerInfo {
   id: string;
   name: string;
   color: string;
+  tintHex?: string | null;
   isHost: boolean;
   deaths: number;
   progressPct: number;
@@ -347,6 +405,8 @@ export interface RemotePlayerState {
   id: string;
   name: string;
   color: string;
+  tintHex?: string | null;
+  seq?: number;
   x: number;
   y: number;
   vx: number;
@@ -368,4 +428,5 @@ export interface RemotePlayerState {
   finishTime: number | null;
   lastUpdated: number;
 }
+
 

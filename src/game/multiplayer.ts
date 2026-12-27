@@ -13,6 +13,12 @@ export const MAX_GUESTS = 4; // Host + up to 4 friends = 5 players total
 export const MAX_PLAYERS = MAX_GUESTS + 1;
 export const PEER_ID_PREFIX = 'rage-elrik-rage-room-';
 
+export const STATE_SEND_INTERVAL_MS = 33; // ~30 Hz fast position updates
+export const HOST_BATCH_INTERVAL_MS = 33; // ~30 Hz relay (no React re-render spam)
+export const ROSTER_SYNC_INTERVAL_MS = 500; // 2 Hz leaderboard/UI refresh
+export const MAX_EXTRAPOLATION_SEC = 0.12; // Clamp dead-reckoning to avoid overshoot
+export const SNAP_DISTANCE_PX = 180; // Snap instead of gliding across respawns/teleports
+
 export const PLAYER_COLORS = [
   '#38bdf8', // Sky blue (Host)
   '#34d399', // Emerald
@@ -44,19 +50,23 @@ export interface LocalSyncPayload {
 }
 
 export type MpMessage =
-  | { type: 'hello'; name: string }
+  | { type: 'hello'; name: string; color?: string; tintHex?: string | null }
   | {
       type: 'welcome';
       playerId: string;
       color: string;
+      tintHex: string | null;
       roomCode: string;
       levelIndex: number;
       roster: MpPlayerInfo[];
       started: boolean;
+      collisionsEnabled: boolean;
     }
   | { type: 'full'; reason: string }
   | { type: 'roster'; roster: MpPlayerInfo[] }
-  | { type: 'start'; levelIndex: number; startedAt: number }
+  | { type: 'settings'; collisionsEnabled: boolean }
+  | { type: 'color'; playerId?: string; color: string; tintHex: string | null }
+  | { type: 'start'; levelIndex: number; startedAt: number; collisionsEnabled: boolean }
   | { type: 'state'; state: RemotePlayerState }
   | { type: 'batch'; states: RemotePlayerState[] }
   | { type: 'event'; playerId: string; name: string; kind: 'death' | 'victory'; time?: number };
@@ -68,6 +78,8 @@ export interface MpSnapshot {
   localId: string;
   localName: string;
   localColor: string;
+  localTintHex: string | null;
+  collisionsEnabled: boolean;
   roster: MpPlayerInfo[];
   error: string | null;
   lastNotice: string | null;
@@ -79,6 +91,15 @@ export interface MpCallbacks {
   onSnapshot: (snap: MpSnapshot) => void;
   onStartLevel: (levelIndex: number) => void;
   onNotice?: (text: string) => void;
+}
+
+export interface InterpolatedRemoteEntry {
+  renderX: number;
+  renderY: number;
+  renderAnimTime: number;
+  renderIdleTime: number;
+  renderRunDist: number;
+  levelIndex: number;
 }
 
 // ── Pure helpers (unit-tested) ──────────────────────────────────────────────
@@ -152,11 +173,25 @@ export function canAcceptGuest(currentGuestCount: number): boolean {
   return currentGuestCount < MAX_GUESTS;
 }
 
+/**
+ * Inserts/updates remote player state while discarding stale out-of-order packets
+ * when monotonic sequence numbers (`seq`) are present.
+ */
 export function upsertRemotePlayer(
   map: Map<string, RemotePlayerState>,
   incoming: RemotePlayerState,
   now: number
 ): RemotePlayerState {
+  const existing = map.get(incoming.id);
+  if (
+    existing &&
+    typeof existing.seq === 'number' &&
+    typeof incoming.seq === 'number' &&
+    incoming.seq < existing.seq &&
+    existing.seq - incoming.seq < 10000 // Guard against manual reconnect/reset
+  ) {
+    return existing;
+  }
   const next: RemotePlayerState = {
     ...incoming,
     lastUpdated: now,
@@ -165,34 +200,107 @@ export function upsertRemotePlayer(
   return next;
 }
 
+/**
+ * Smoothly advances visual coordinates of all remote players every render frame
+ * using clamped velocity dead-reckoning + exponential smoothing (snaps on respawns).
+ */
+export function advanceRemoteInterpolation(
+  interpMap: Map<string, InterpolatedRemoteEntry>,
+  remoteMap: Map<string, RemotePlayerState>,
+  localId: string,
+  dt: number,
+  now: number
+): void {
+  const safeDt = Math.max(0, Math.min(0.1, dt));
+  const blend = 1 - Math.exp(-18 * safeDt);
+
+  // Drop stale visual entries
+  for (const id of Array.from(interpMap.keys())) {
+    if (!remoteMap.has(id) || id === localId) {
+      interpMap.delete(id);
+    }
+  }
+
+  for (const [id, st] of remoteMap) {
+    if (id === localId) continue;
+
+    const ageSec = Math.max(0, Math.min(MAX_EXTRAPOLATION_SEC, (now - st.lastUpdated) / 1000));
+    const predX = st.dead ? st.x : st.x + st.vx * ageSec;
+    const predY = st.dead ? st.y : st.y + st.vy * ageSec;
+
+    const entry = interpMap.get(id);
+    if (!entry || entry.levelIndex !== st.levelIndex) {
+      interpMap.set(id, {
+        renderX: st.x,
+        renderY: st.y,
+        renderAnimTime: st.animTime,
+        renderIdleTime: st.idleTime,
+        renderRunDist: st.runDist,
+        levelIndex: st.levelIndex,
+      });
+      continue;
+    }
+
+    const dx = predX - entry.renderX;
+    const dy = predY - entry.renderY;
+    if (dx * dx + dy * dy > SNAP_DISTANCE_PX * SNAP_DISTANCE_PX) {
+      entry.renderX = st.x;
+      entry.renderY = st.y;
+    } else {
+      entry.renderX += dx * blend;
+      entry.renderY += dy * blend;
+    }
+
+    entry.renderAnimTime = st.animTime + (st.dead ? 0 : safeDt * 0.5);
+    entry.renderIdleTime = st.idleTime + (!st.dead && st.grounded && Math.abs(st.vx) < 12 ? safeDt : 0);
+    if (st.action === 'run' && !st.dead) {
+      entry.renderRunDist += Math.abs(st.vx) * safeDt;
+    } else {
+      entry.renderRunDist = st.runDist;
+    }
+  }
+}
+
 function sanitizePlayerName(raw: string, fallback: string): string {
   const trimmed = raw.trim().replace(/\s+/g, ' ').slice(0, 14);
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
-// ── WebRTC PeerJS P2P Client ────────────────────────────────────────────────
+// ── WebRTC PeerJS P2P Client (Dual-channel + Interpolation) ─────────────────
 
 export class MultiplayerClient {
   private peer: Peer | null = null;
-  private hostConn: DataConnection | null = null;
-  private guestConns = new Map<string, DataConnection>();
+  private hostControlConn: DataConnection | null = null;
+  private hostStateConn: DataConnection | null = null;
+  private guestControlConns = new Map<string, DataConnection>();
+  private guestStateConns = new Map<string, DataConnection>();
   private guestInfo = new Map<string, MpPlayerInfo>();
   private remoteStates = new Map<string, RemotePlayerState>();
+  private interpStates = new Map<string, InterpolatedRemoteEntry>();
 
   private role: MpRole = 'none';
   private status: MpConnectionStatus = 'idle';
   private roomCode = '';
   private localId = 'local';
-  private localName = 'Viking';
+  private localName = 'Elrik';
   private localColor = PLAYER_COLORS[0];
+  private localTintHex: string | null = null;
+  private collisionsEnabled = false;
   private currentLevelIndex = 0;
   private started = false;
   private error: string | null = null;
   private lastNotice: string | null = null;
   private roster: MpPlayerInfo[] = [];
+
+  private localSeq = 0;
   private lastSendAt = 0;
+  private lastHeartbeatAt = 0;
+  private lastSentSig = '';
+  private lastRosterDirty = false;
   private lastLocalState: RemotePlayerState | null = null;
   private broadcastTimer: number | null = null;
+  private rosterTimer: number | null = null;
+
   private readonly callbacks: MpCallbacks;
   private readonly onGhPages: boolean;
   private readonly autoActivated: boolean;
@@ -220,6 +328,8 @@ export class MultiplayerClient {
       localId: this.localId,
       localName: this.localName,
       localColor: this.localColor,
+      localTintHex: this.localTintHex,
+      collisionsEnabled: this.collisionsEnabled,
       roster: this.roster.map((r) => ({ ...r })),
       error: this.error,
       lastNotice: this.lastNotice,
@@ -228,13 +338,41 @@ export class MultiplayerClient {
     };
   }
 
+  public areCollisionsEnabled(): boolean {
+    return this.status === 'connected' && this.collisionsEnabled;
+  }
+
+  public advanceInterpolation(dt: number): void {
+    if (this.status !== 'connected' || this.remoteStates.size === 0) return;
+    advanceRemoteInterpolation(
+      this.interpStates,
+      this.remoteStates,
+      this.localId,
+      dt,
+      performance.now()
+    );
+  }
+
   public getRemotePlayers(): RemotePlayerState[] {
+    if (this.remoteStates.size === 0) return [];
     const out: RemotePlayerState[] = [];
     const now = performance.now();
     for (const [id, st] of this.remoteStates) {
       if (id === this.localId) continue;
       if (now - st.lastUpdated > 12000) continue;
-      out.push(st);
+      const interp = this.interpStates.get(id);
+      if (interp && interp.levelIndex === st.levelIndex) {
+        out.push({
+          ...st,
+          x: interp.renderX,
+          y: interp.renderY,
+          animTime: interp.renderAnimTime,
+          idleTime: interp.renderIdleTime,
+          runDist: interp.renderRunDist,
+        });
+      } else {
+        out.push(st);
+      }
     }
     return out;
   }
@@ -245,6 +383,51 @@ export class MultiplayerClient {
 
   public isConnected(): boolean {
     return this.status === 'connected';
+  }
+
+  public setLocalColor(colorHex: string, tintHex: string | null): void {
+    this.localColor = colorHex;
+    this.localTintHex = tintHex;
+
+    if (this.status === 'connected') {
+      if (this.role === 'host') {
+        this.rebuildHostRoster();
+        this.broadcastControl({
+          type: 'color',
+          playerId: this.localId,
+          color: colorHex,
+          tintHex,
+        });
+        this.broadcastRoster();
+      } else if (this.hostControlConn?.open) {
+        try {
+          this.hostControlConn.send({
+            type: 'color',
+            color: colorHex,
+            tintHex,
+          } satisfies MpMessage);
+        } catch {
+          // ignore transient error
+        }
+      }
+    }
+
+    this.emitSnapshot();
+  }
+
+  public setCollisionsEnabled(enabled: boolean): void {
+    if (this.role !== 'host') return;
+    this.collisionsEnabled = enabled;
+    if (this.status === 'connected') {
+      this.broadcastControl({ type: 'settings', collisionsEnabled: enabled });
+      this.setNotice(
+        enabled
+          ? 'Collisions entre joueurs activées !'
+          : 'Mode fantôme (sans collisions).'
+      );
+    } else {
+      this.emitSnapshot();
+    }
   }
 
   private emitSnapshot(): void {
@@ -264,19 +447,23 @@ export class MultiplayerClient {
         { urls: 'stun:stun1.l.google.com:19302' },
       ],
     };
-    return id
-      ? new Peer(id, { debug: 0, config })
-      : new Peer({ debug: 0, config });
+    return id ? new Peer(id, { debug: 0, config }) : new Peer({ debug: 0, config });
   }
 
-  public hostRoom(playerName: string, levelIndex: number): void {
+  public hostRoom(
+    playerName: string,
+    levelIndex: number,
+    options?: { color?: string; tintHex?: string | null; collisionsEnabled?: boolean }
+  ): void {
     this.leave();
     this.role = 'host';
     this.status = 'connecting';
     this.roomCode = generateRoomCode();
     this.localId = 'host';
     this.localName = sanitizePlayerName(playerName, 'Hôte');
-    this.localColor = PLAYER_COLORS[0];
+    this.localColor = options?.color ?? this.localColor ?? PLAYER_COLORS[0];
+    this.localTintHex = options?.tintHex !== undefined ? options.tintHex : this.localTintHex;
+    this.collisionsEnabled = options?.collisionsEnabled ?? this.collisionsEnabled;
     this.currentLevelIndex = levelIndex;
     this.started = false;
     this.error = null;
@@ -305,7 +492,7 @@ export class MultiplayerClient {
     });
 
     peer.on('connection', (conn) => {
-      this.handleIncomingGuest(conn);
+      this.handleIncomingGuestConn(conn);
     });
 
     peer.on('error', (err) => {
@@ -333,9 +520,33 @@ export class MultiplayerClient {
     return PLAYER_COLORS[this.guestInfo.size % PLAYER_COLORS.length];
   }
 
-  private handleIncomingGuest(conn: DataConnection): void {
+  private handleIncomingGuestConn(conn: DataConnection): void {
+    const isStateChannel = conn.label === 'state';
+    const guestId = conn.peer;
+
     conn.on('open', () => {
-      if (!canAcceptGuest(this.guestConns.size)) {
+      if (isStateChannel) {
+        // Fast unreliable position channel (only keep for known/accepted guests)
+        if (!canAcceptGuest(this.guestControlConns.size) && !this.guestControlConns.has(guestId)) {
+          conn.close();
+          return;
+        }
+        this.guestStateConns.set(guestId, conn);
+        conn.on('data', (raw) => {
+          const msg = raw as MpMessage;
+          if (!msg || msg.type !== 'state') return;
+          this.handleHostStateMessage(guestId, msg.state);
+        });
+        conn.on('close', () => {
+          if (this.guestStateConns.get(guestId) === conn) {
+            this.guestStateConns.delete(guestId);
+          }
+        });
+        return;
+      }
+
+      // Reliable control channel
+      if (!canAcceptGuest(this.guestControlConns.size) && !this.guestControlConns.has(guestId)) {
         conn.send({
           type: 'full',
           reason: `Salon complet (${MAX_PLAYERS} joueurs maximum).`,
@@ -344,20 +555,23 @@ export class MultiplayerClient {
         return;
       }
 
-      const guestId = conn.peer;
-      this.guestConns.set(guestId, conn);
+      this.guestControlConns.set(guestId, conn);
 
       conn.on('data', (raw) => {
         const msg = raw as MpMessage;
         if (!msg || typeof msg !== 'object') return;
-        this.handleHostMessage(guestId, conn, msg);
+        this.handleHostControlMessage(guestId, conn, msg);
       });
 
       const onDrop = () => {
+        if (this.guestControlConns.get(guestId) !== conn) return;
         const info = this.guestInfo.get(guestId);
-        this.guestConns.delete(guestId);
+        this.guestControlConns.delete(guestId);
+        this.guestStateConns.get(guestId)?.close();
+        this.guestStateConns.delete(guestId);
         this.guestInfo.delete(guestId);
         this.remoteStates.delete(guestId);
+        this.interpStates.delete(guestId);
         this.rebuildHostRoster();
         this.broadcastRoster();
         if (info) {
@@ -372,14 +586,43 @@ export class MultiplayerClient {
     });
   }
 
-  private handleHostMessage(guestId: string, conn: DataConnection, msg: MpMessage): void {
+  private handleHostStateMessage(guestId: string, incoming: RemotePlayerState): void {
+    const info = this.guestInfo.get(guestId);
+    if (!info) return;
+    const stamped: RemotePlayerState = {
+      ...incoming,
+      id: guestId,
+      name: info.name,
+      color: info.color,
+      tintHex: info.tintHex,
+    };
+    const saved = upsertRemotePlayer(this.remoteStates, stamped, performance.now());
+    if (
+      info.deaths !== saved.deaths ||
+      info.progressPct !== saved.progressPct ||
+      info.levelIndex !== saved.levelIndex ||
+      info.finished !== saved.finished
+    ) {
+      info.deaths = saved.deaths;
+      info.progressPct = saved.progressPct;
+      info.levelIndex = saved.levelIndex;
+      info.finished = saved.finished;
+      info.finishTime = saved.finishTime;
+      this.rebuildHostRoster();
+      this.lastRosterDirty = true;
+    }
+  }
+
+  private handleHostControlMessage(guestId: string, conn: DataConnection, msg: MpMessage): void {
     if (msg.type === 'hello') {
-      const color = this.pickFreeColor();
+      const color = msg.color || this.pickFreeColor();
+      const tintHex = msg.tintHex !== undefined ? msg.tintHex : color;
       const name = sanitizePlayerName(msg.name, `Ami ${this.guestInfo.size + 1}`);
       const info: MpPlayerInfo = {
         id: guestId,
         name,
         color,
+        tintHex,
         isHost: false,
         deaths: 0,
         progressPct: 0,
@@ -394,10 +637,12 @@ export class MultiplayerClient {
         type: 'welcome',
         playerId: guestId,
         color,
+        tintHex,
         roomCode: this.roomCode,
         levelIndex: this.currentLevelIndex,
         roster: this.roster,
         started: this.started,
+        collisionsEnabled: this.collisionsEnabled,
       };
       conn.send(welcome);
       this.broadcastRoster();
@@ -405,22 +650,25 @@ export class MultiplayerClient {
       return;
     }
 
-    if (msg.type === 'state') {
+    if (msg.type === 'color') {
       const info = this.guestInfo.get(guestId);
       if (!info) return;
-      const stamped: RemotePlayerState = {
-        ...msg.state,
-        id: guestId,
-        name: info.name,
-        color: info.color,
-      };
-      upsertRemotePlayer(this.remoteStates, stamped, performance.now());
-      info.deaths = stamped.deaths;
-      info.progressPct = stamped.progressPct;
-      info.levelIndex = stamped.levelIndex;
-      info.finished = stamped.finished;
-      info.finishTime = stamped.finishTime;
+      info.color = msg.color;
+      info.tintHex = msg.tintHex;
+      const rs = this.remoteStates.get(guestId);
+      if (rs) {
+        rs.color = msg.color;
+        rs.tintHex = msg.tintHex;
+      }
       this.rebuildHostRoster();
+      this.broadcastRoster();
+      this.emitSnapshot();
+      return;
+    }
+
+    // Fallback if guest sends state over control channel before unreliable channel opens
+    if (msg.type === 'state') {
+      this.handleHostStateMessage(guestId, msg.state);
       return;
     }
 
@@ -431,7 +679,7 @@ export class MultiplayerClient {
         const suffix = typeof msg.time === 'number' ? ` (${msg.time.toFixed(1)}s)` : '';
         this.setNotice(`${info.name} a fini le niveau${suffix} !`);
       }
-      this.broadcastToGuests({
+      this.broadcastControl({
         ...msg,
         playerId: guestId,
         name: info.name,
@@ -444,6 +692,7 @@ export class MultiplayerClient {
       id: this.localId,
       name: this.localName,
       color: this.localColor,
+      tintHex: this.localTintHex,
       isHost: true,
       deaths: this.lastLocalState?.deaths ?? 0,
       progressPct: this.lastLocalState?.progressPct ?? 0,
@@ -454,8 +703,8 @@ export class MultiplayerClient {
     this.roster = [hostEntry, ...Array.from(this.guestInfo.values())];
   }
 
-  private broadcastToGuests(msg: MpMessage): void {
-    for (const conn of this.guestConns.values()) {
+  private broadcastControl(msg: MpMessage): void {
+    for (const conn of this.guestControlConns.values()) {
       if (conn.open) {
         try {
           conn.send(msg);
@@ -466,16 +715,36 @@ export class MultiplayerClient {
     }
   }
 
+  private broadcastStateBatch(states: RemotePlayerState[]): void {
+    const msg: MpMessage = { type: 'batch', states };
+    for (const [guestId, ctrlConn] of this.guestControlConns) {
+      const fastConn = this.guestStateConns.get(guestId);
+      const target = fastConn && fastConn.open ? fastConn : ctrlConn;
+      if (target.open) {
+        try {
+          target.send(msg);
+        } catch {
+          // ignore transient send errors
+        }
+      }
+    }
+  }
+
   private broadcastRoster(): void {
-    this.broadcastToGuests({ type: 'roster', roster: this.roster });
+    this.broadcastControl({ type: 'roster', roster: this.roster });
   }
 
   private startHostBroadcastLoop(): void {
     if (this.broadcastTimer !== null) {
       window.clearInterval(this.broadcastTimer);
     }
+    if (this.rosterTimer !== null) {
+      window.clearInterval(this.rosterTimer);
+    }
+
+    // High-frequency (~30 Hz) lightweight position relay ONLY (zero React re-renders!)
     this.broadcastTimer = window.setInterval(() => {
-      if (this.role !== 'host' || this.guestConns.size === 0) return;
+      if (this.role !== 'host' || this.guestControlConns.size === 0) return;
       const states: RemotePlayerState[] = [];
       if (this.lastLocalState) {
         states.push(this.lastLocalState);
@@ -484,14 +753,24 @@ export class MultiplayerClient {
         states.push(st);
       }
       if (states.length > 0) {
-        this.broadcastToGuests({ type: 'batch', states });
+        this.broadcastStateBatch(states);
       }
+    }, HOST_BATCH_INTERVAL_MS);
+
+    // Low-frequency (2 Hz) roster & UI refresh ONLY when values changed
+    this.rosterTimer = window.setInterval(() => {
+      if (this.role !== 'host' || !this.lastRosterDirty) return;
+      this.lastRosterDirty = false;
       this.broadcastRoster();
       this.emitSnapshot();
-    }, 85);
+    }, ROSTER_SYNC_INTERVAL_MS);
   }
 
-  public joinRoom(rawCode: string, playerName: string): void {
+  public joinRoom(
+    rawCode: string,
+    playerName: string,
+    options?: { color?: string; tintHex?: string | null }
+  ): void {
     const code = normalizeRoomCode(rawCode);
     if (code.length !== ROOM_CODE_LENGTH) {
       this.error = `Saisis un code valide à ${ROOM_CODE_LENGTH} caractères.`;
@@ -505,7 +784,8 @@ export class MultiplayerClient {
     this.status = 'connecting';
     this.roomCode = code;
     this.localName = sanitizePlayerName(playerName, 'Viking');
-    this.localColor = PLAYER_COLORS[1];
+    this.localColor = options?.color ?? this.localColor ?? PLAYER_COLORS[1];
+    this.localTintHex = options?.tintHex !== undefined ? options.tintHex : this.localTintHex;
     this.error = null;
     this.emitSnapshot();
 
@@ -523,33 +803,52 @@ export class MultiplayerClient {
     peer.on('open', (myId) => {
       if (this.peer !== peer) return;
       this.localId = myId;
-      const conn = peer.connect(peerIdFromCode(code), { reliable: true });
-      this.hostConn = conn;
+      const targetPeerId = peerIdFromCode(code);
 
-      conn.on('open', () => {
-        if (this.hostConn !== conn) return;
-        conn.send({ type: 'hello', name: this.localName } satisfies MpMessage);
+      // 1. Reliable control channel for lobby, settings, colors, events & start
+      const ctrlConn = peer.connect(targetPeerId, { label: 'control', reliable: true });
+      this.hostControlConn = ctrlConn;
+
+      ctrlConn.on('open', () => {
+        if (this.hostControlConn !== ctrlConn) return;
+        ctrlConn.send({
+          type: 'hello',
+          name: this.localName,
+          color: this.localColor,
+          tintHex: this.localTintHex,
+        } satisfies MpMessage);
       });
 
-      conn.on('data', (raw) => {
+      ctrlConn.on('data', (raw) => {
         const msg = raw as MpMessage;
         if (!msg || typeof msg !== 'object') return;
         this.handleGuestMessage(msg);
       });
 
-      conn.on('close', () => {
-        if (this.hostConn !== conn) return;
+      ctrlConn.on('close', () => {
+        if (this.hostControlConn !== ctrlConn) return;
         this.status = 'error';
         this.error = 'Connexion perdue avec l’hôte.';
         this.remoteStates.clear();
+        this.interpStates.clear();
         this.emitSnapshot();
       });
 
-      conn.on('error', () => {
-        if (this.hostConn !== conn) return;
+      ctrlConn.on('error', () => {
+        if (this.hostControlConn !== ctrlConn) return;
         this.status = 'error';
         this.error = 'Impossible de joindre ce salon.';
         this.emitSnapshot();
+      });
+
+      // 2. Fast unordered unreliable channel for smooth 30 Hz position updates
+      const stateConn = peer.connect(targetPeerId, { label: 'state', reliable: false });
+      this.hostStateConn = stateConn;
+
+      stateConn.on('data', (raw) => {
+        const msg = raw as MpMessage;
+        if (!msg || msg.type !== 'batch') return;
+        this.handleGuestBatch(msg.states);
       });
     });
 
@@ -564,6 +863,14 @@ export class MultiplayerClient {
     });
   }
 
+  private handleGuestBatch(states: RemotePlayerState[]): void {
+    const now = performance.now();
+    for (const st of states) {
+      if (st.id === this.localId) continue;
+      upsertRemotePlayer(this.remoteStates, st, now);
+    }
+  }
+
   private handleGuestMessage(msg: MpMessage): void {
     if (msg.type === 'full') {
       this.status = 'error';
@@ -576,14 +883,26 @@ export class MultiplayerClient {
       this.status = 'connected';
       this.localId = msg.playerId;
       this.localColor = msg.color;
+      this.localTintHex = msg.tintHex;
       this.roomCode = msg.roomCode;
       this.currentLevelIndex = msg.levelIndex;
+      this.collisionsEnabled = msg.collisionsEnabled;
       this.roster = msg.roster;
       this.error = null;
       this.setNotice(`Connecté au salon ${msg.roomCode} !`);
       if (msg.started) {
         this.callbacks.onStartLevel(msg.levelIndex);
       }
+      return;
+    }
+
+    if (msg.type === 'settings') {
+      this.collisionsEnabled = msg.collisionsEnabled;
+      this.setNotice(
+        msg.collisionsEnabled
+          ? 'L’hôte a activé les collisions entre joueurs !'
+          : 'L’hôte a désactivé les collisions (mode fantôme).'
+      );
       return;
     }
 
@@ -595,18 +914,16 @@ export class MultiplayerClient {
 
     if (msg.type === 'start') {
       this.currentLevelIndex = msg.levelIndex;
+      this.collisionsEnabled = msg.collisionsEnabled;
       this.remoteStates.clear();
+      this.interpStates.clear();
       this.callbacks.onStartLevel(msg.levelIndex);
       this.setNotice(`Départ sur le niveau ${msg.levelIndex + 1} !`);
       return;
     }
 
     if (msg.type === 'batch') {
-      const now = performance.now();
-      for (const st of msg.states) {
-        if (st.id === this.localId) continue;
-        upsertRemotePlayer(this.remoteStates, st, now);
-      }
+      this.handleGuestBatch(msg.states);
       return;
     }
 
@@ -621,10 +938,11 @@ export class MultiplayerClient {
     this.currentLevelIndex = levelIndex;
     this.started = true;
     this.rebuildHostRoster();
-    this.broadcastToGuests({
+    this.broadcastControl({
       type: 'start',
       levelIndex,
       startedAt: Date.now(),
+      collisionsEnabled: this.collisionsEnabled,
     });
     this.broadcastRoster();
     this.emitSnapshot();
@@ -633,26 +951,53 @@ export class MultiplayerClient {
   public sendLocalState(payload: LocalSyncPayload): void {
     if (this.status !== 'connected' || this.role === 'none') return;
     const now = performance.now();
-    if (now - this.lastSendAt < 65) return; // ~15 Hz throttle
+    if (now - this.lastSendAt < STATE_SEND_INTERVAL_MS) return;
+
+    // Tiny delta skip when completely idle to save bandwidth (keep 200ms heartbeat)
+    const sig = `${Math.round(payload.x)}|${Math.round(payload.y)}|${Math.round(payload.vx)}|${Math.round(payload.vy)}|${payload.action}|${payload.dead ? 1 : 0}|${payload.levelIndex}|${payload.finished ? 1 : 0}`;
+    if (sig === this.lastSentSig && now - this.lastHeartbeatAt < 200) return;
+
     this.lastSendAt = now;
+    this.lastHeartbeatAt = now;
+    this.lastSentSig = sig;
+    this.localSeq += 1;
 
     const state: RemotePlayerState = {
       id: this.localId,
       name: this.localName,
       color: this.localColor,
+      tintHex: this.localTintHex,
+      seq: this.localSeq,
       ...payload,
       lastUpdated: now,
     };
+
+    const prev = this.lastLocalState;
     this.lastLocalState = state;
 
     if (this.role === 'host') {
       this.currentLevelIndex = payload.levelIndex;
-      this.rebuildHostRoster();
-    } else if (this.hostConn && this.hostConn.open) {
-      try {
-        this.hostConn.send({ type: 'state', state } satisfies MpMessage);
-      } catch {
-        // ignore transient send errors
+      if (
+        !prev ||
+        prev.deaths !== state.deaths ||
+        prev.progressPct !== state.progressPct ||
+        prev.levelIndex !== state.levelIndex ||
+        prev.finished !== state.finished
+      ) {
+        this.rebuildHostRoster();
+        this.lastRosterDirty = true;
+      }
+    } else {
+      const target =
+        this.hostStateConn && this.hostStateConn.open
+          ? this.hostStateConn
+          : this.hostControlConn;
+      if (target && target.open) {
+        try {
+          target.send({ type: 'state', state } satisfies MpMessage);
+        } catch {
+          // ignore transient send errors
+        }
       }
     }
   }
@@ -667,14 +1012,14 @@ export class MultiplayerClient {
       time,
     };
     if (this.role === 'host') {
-      this.broadcastToGuests(msg);
+      this.broadcastControl(msg);
       if (kind === 'victory') {
         const suffix = typeof time === 'number' ? ` (${time.toFixed(1)}s)` : '';
         this.setNotice(`Tu as fini le niveau${suffix} !`);
       }
-    } else if (this.hostConn && this.hostConn.open) {
+    } else if (this.hostControlConn && this.hostControlConn.open) {
       try {
-        this.hostConn.send(msg);
+        this.hostControlConn.send(msg);
       } catch {
         // ignore
       }
@@ -686,24 +1031,45 @@ export class MultiplayerClient {
       window.clearInterval(this.broadcastTimer);
       this.broadcastTimer = null;
     }
-    if (this.hostConn) {
+    if (this.rosterTimer !== null) {
+      window.clearInterval(this.rosterTimer);
+      this.rosterTimer = null;
+    }
+    if (this.hostStateConn) {
       try {
-        this.hostConn.close();
+        this.hostStateConn.close();
       } catch {
         // ignore
       }
-      this.hostConn = null;
+      this.hostStateConn = null;
     }
-    for (const conn of this.guestConns.values()) {
+    if (this.hostControlConn) {
+      try {
+        this.hostControlConn.close();
+      } catch {
+        // ignore
+      }
+      this.hostControlConn = null;
+    }
+    for (const conn of this.guestStateConns.values()) {
       try {
         conn.close();
       } catch {
         // ignore
       }
     }
-    this.guestConns.clear();
+    for (const conn of this.guestControlConns.values()) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.guestStateConns.clear();
+    this.guestControlConns.clear();
     this.guestInfo.clear();
     this.remoteStates.clear();
+    this.interpStates.clear();
     if (this.peer) {
       try {
         this.peer.destroy();
@@ -721,6 +1087,8 @@ export class MultiplayerClient {
     this.roster = [];
     this.started = false;
     this.lastLocalState = null;
+    this.lastSentSig = '';
+    this.lastRosterDirty = false;
     this.emitSnapshot();
   }
 }

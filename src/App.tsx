@@ -14,10 +14,13 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wind,
 } from 'lucide-react';
+import { DifficultySelector } from './components/DifficultySelector';
 import { GamepadModal } from './components/GamepadModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
+import { OutfitColorPicker } from './components/OutfitColorPicker';
 import { SoundEngine } from './game/audio';
 import {
   DEFAULT_GAMEPAD_BINDINGS,
@@ -42,6 +45,7 @@ import {
   createInitialWorld,
   getHudSnapshot,
   loadLevelIntoWorld,
+  resolveRemotePlayerCollisions,
   respawnPlayer,
   restartFullRun,
   stepWorld,
@@ -53,8 +57,11 @@ import {
   loadValkyrieSprites,
 } from './game/sprites';
 import {
+  Difficulty,
   HudSnapshot,
   InputState,
+  OUTFIT_COLORS,
+  OutfitColorOption,
   SpritesheetConfig,
   WorldState,
 } from './game/types';
@@ -63,6 +70,41 @@ const PROGRESS_KEY = 'rage_elrik_rage_progress_v1';
 const GAMEPAD_CFG_KEY = 'rage_elrik_rage_gamepad_cfg';
 const MP_NAME_KEY = 'rage_elrik_rage_mp_name_v1';
 const MUSIC_MUTED_KEY = 'rage_elrik_rage_music_muted_v1';
+const DIFFICULTY_KEY = 'rage_elrik_rage_difficulty_v1';
+const OUTFIT_KEY = 'rage_elrik_rage_outfit_v1';
+const MP_COLLISIONS_KEY = 'rage_elrik_rage_mp_collisions_v1';
+
+function loadOutfitId(): string {
+  try {
+    const raw = localStorage.getItem(OUTFIT_KEY);
+    if (raw && OUTFIT_COLORS.some((c) => c.id === raw)) return raw;
+    return OUTFIT_COLORS[0].id;
+  } catch {
+    return OUTFIT_COLORS[0].id;
+  }
+}
+
+function getOutfitOption(id: string): OutfitColorOption {
+  return OUTFIT_COLORS.find((c) => c.id === id) ?? OUTFIT_COLORS[0];
+}
+
+function loadMpCollisionsPref(): boolean {
+  try {
+    return localStorage.getItem(MP_COLLISIONS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadDifficulty(): Difficulty {
+  try {
+    const raw = localStorage.getItem(DIFFICULTY_KEY);
+    if (raw === 'easy' || raw === 'normal' || raw === 'max') return raw;
+    return 'max';
+  } catch {
+    return 'max';
+  }
+}
 
 function loadMusicMuted(): boolean {
   try {
@@ -91,6 +133,8 @@ function makeInitialMpSnapshot(): MpSnapshot {
     localId: 'local',
     localName: loadMpName(),
     localColor: PLAYER_COLORS[0],
+    localTintHex: null,
+    collisionsEnabled: false,
     roster: [],
     error: null,
     lastNotice: null,
@@ -151,9 +195,10 @@ const EMPTY_PAD_SNAP = mapGamepadState(null, createEmptyGamepadPrev()).snapshot;
 
 export default function App() {
   const initialProgress = useRef<SavedProgress>(loadProgress());
+  const initialDifficulty = useRef<Difficulty>(loadDifficulty());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const worldRef = useRef<WorldState>(
-    createInitialWorld(initialProgress.current.bestTimes[0] ?? null, 0)
+    createInitialWorld(initialProgress.current.bestTimes[0] ?? null, 0, initialDifficulty.current)
   );
   const audioRef = useRef<SoundEngine>(new SoundEngine());
   const musicRef = useRef<MusicPlayer | null>(null);
@@ -174,6 +219,9 @@ export default function App() {
   const [bestTimes, setBestTimes] = useState<Record<number, number>>(
     initialProgress.current.bestTimes
   );
+  const [difficulty, setDifficulty] = useState<Difficulty>(initialDifficulty.current);
+  const difficultyRef = useRef<Difficulty>(difficulty);
+  difficultyRef.current = difficulty;
 
   const [gamepadBindings, setGamepadBindings] = useState<GamepadBindings>(loadGamepadBindings);
   useEffect(() => {
@@ -189,6 +237,12 @@ export default function App() {
   const [gamepadOpen, setGamepadOpen] = useState(false);
   const [mpOpen, setMpOpen] = useState(false);
   const [mpName, setMpName] = useState<string>(loadMpName);
+  const [outfitId, setOutfitId] = useState<string>(loadOutfitId);
+  const outfitRef = useRef<OutfitColorOption>(getOutfitOption(outfitId));
+  outfitRef.current = getOutfitOption(outfitId);
+  const [mpCollisionsPref, setMpCollisionsPref] = useState<boolean>(loadMpCollisionsPref);
+  const mpCollisionsPrefRef = useRef<boolean>(mpCollisionsPref);
+  mpCollisionsPrefRef.current = mpCollisionsPref;
   const [initialJoinCode, setInitialJoinCode] = useState<string>('');
   const [mpSnap, setMpSnap] = useState<MpSnapshot>(makeInitialMpSnapshot);
   const [mpToast, setMpToast] = useState<string | null>(null);
@@ -279,13 +333,36 @@ export default function App() {
       jumpQueuedRef.current = false;
       const safeIdx = Math.max(0, Math.min(LEVEL_COUNT - 1, idx));
       const best = bestTimes[safeIdx] ?? null;
-      loadLevelIntoWorld(worldRef.current, safeIdx, best, startPlaying);
+      loadLevelIntoWorld(worldRef.current, safeIdx, best, startPlaying, difficultyRef.current);
       setLevelsOpen(false);
       setMpOpen(false);
       pushHudSnapshot();
       if (broadcastIfHost && mpRef.current?.getRole() === 'host' && mpRef.current.isConnected()) {
         mpRef.current.startLevel(safeIdx);
       }
+    },
+    [bestTimes, pushHudSnapshot]
+  );
+
+  const handleDifficultyChange = useCallback(
+    (next: Difficulty) => {
+      setDifficulty(next);
+      difficultyRef.current = next;
+      try {
+        localStorage.setItem(DIFFICULTY_KEY, next);
+      } catch {
+        // ignore storage errors
+      }
+      const w = worldRef.current;
+      const prevMode = w.mode;
+      const best = bestTimes[w.levelIndex] ?? null;
+      loadLevelIntoWorld(w, w.levelIndex, best, prevMode === 'playing', next);
+      if (prevMode === 'paused') {
+        w.mode = 'paused';
+      } else if (prevMode === 'victory') {
+        w.mode = 'title';
+      }
+      pushHudSnapshot();
     },
     [bestTimes, pushHudSnapshot]
   );
@@ -323,6 +400,8 @@ export default function App() {
       onNotice: showToast,
     });
     mpRef.current = client;
+    const savedOutfit = outfitRef.current;
+    client.setLocalColor(savedOutfit.hex, savedOutfit.tintHex);
     setMpSnap(client.getSnapshot());
 
     const inviteCode = parseRoomCodeFromUrl(window.location.search, window.location.hash);
@@ -340,12 +419,43 @@ export default function App() {
     };
   }, []);
 
+  const handleOutfitChange = useCallback((option: OutfitColorOption) => {
+    setOutfitId(option.id);
+    outfitRef.current = option;
+    try {
+      localStorage.setItem(OUTFIT_KEY, option.id);
+    } catch {
+      // ignore storage errors
+    }
+    mpRef.current?.setLocalColor(option.hex, option.tintHex);
+  }, []);
+
+  const handleCollisionsChange = useCallback((enabled: boolean) => {
+    setMpCollisionsPref(enabled);
+    mpCollisionsPrefRef.current = enabled;
+    try {
+      localStorage.setItem(MP_COLLISIONS_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    mpRef.current?.setCollisionsEnabled(enabled);
+  }, []);
+
   const handleHostRoom = useCallback((name: string, levelIndex: number) => {
-    mpRef.current?.hostRoom(name, levelIndex);
+    const opt = outfitRef.current;
+    mpRef.current?.hostRoom(name, levelIndex, {
+      color: opt.hex,
+      tintHex: opt.tintHex,
+      collisionsEnabled: mpCollisionsPrefRef.current,
+    });
   }, []);
 
   const handleJoinRoom = useCallback((code: string, name: string) => {
-    mpRef.current?.joinRoom(code, name);
+    const opt = outfitRef.current;
+    mpRef.current?.joinRoom(code, name, {
+      color: opt.hex,
+      tintHex: opt.tintHex,
+    });
   }, []);
 
   const handleStartRoom = useCallback(
@@ -422,10 +532,19 @@ export default function App() {
     }
   }, [musicMuted]);
 
-  // Support `?autostart=1` query parameter and boot state
+  // Support `?autostart=1` and optional `?level=N` (1-indexed) query parameters
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
+    const rawLevel = Number(params.get('level'));
+    if (Number.isFinite(rawLevel) && rawLevel >= 1 && rawLevel <= LEVEL_COUNT) {
+      loadLevelIntoWorld(
+        worldRef.current,
+        Math.floor(rawLevel) - 1,
+        null,
+        params.get('autostart') === '1',
+        difficultyRef.current
+      );
+    } else if (params.get('autostart') === '1') {
       worldRef.current.mode = 'playing';
     }
     pushHudSnapshot();
@@ -633,7 +752,7 @@ export default function App() {
           audioRef.current.unlock();
           const nextIdx = world.levelIndex + 1;
           if (nextIdx < LEVEL_COUNT) {
-            loadLevelIntoWorld(world, nextIdx, null, true);
+            loadLevelIntoWorld(world, nextIdx, null, true, difficultyRef.current);
           } else {
             restartFullRun(world);
           }
@@ -671,6 +790,7 @@ export default function App() {
         jumpJustPressed:
           !suppressJumpThisFrame &&
           (jumpQueuedRef.current || touch.jumpJust || pad.jumpJustPressed),
+        down: keys.has('ArrowDown') || keys.has('KeyS'),
       };
       jumpQueuedRef.current = false;
       touch.jumpJust = false;
@@ -701,11 +821,32 @@ export default function App() {
       }
 
       if (world.mode === 'playing' || world.mode === 'victory') {
-        const span = Math.max(1, world.level.goal.x - world.level.spawnX);
         const progressPct =
           world.mode === 'victory'
             ? 100
-            : Math.max(0, Math.min(99, Math.round(((world.player.x - world.level.spawnX) / span) * 100)));
+            : world.level.freefall
+            ? Math.max(
+                0,
+                Math.min(
+                  99,
+                  Math.round(
+                    ((world.player.y + world.player.h - world.level.spawnY) /
+                      Math.max(1, world.level.goal.y - world.level.spawnY)) *
+                      100
+                  )
+                )
+              )
+            : Math.max(
+                0,
+                Math.min(
+                  99,
+                  Math.round(
+                    ((world.player.x - world.level.spawnX) /
+                      Math.max(1, world.level.goal.x - world.level.spawnX)) *
+                      100
+                  )
+                )
+              );
         mpRef.current?.sendLocalState({
           x: world.player.x,
           y: world.player.y,
@@ -729,6 +870,13 @@ export default function App() {
         });
       }
 
+      mpRef.current?.advanceInterpolation(rawDt);
+      const interpolatedRemotes = mpRef.current?.getRemotePlayers();
+      const collisionsActive = Boolean(mpRef.current?.areCollisionsEnabled());
+      if (!anyOverlayOpenRef.current && collisionsActive) {
+        resolveRemotePlayerCollisions(world, interpolatedRemotes, true);
+      }
+
       const dpr = canvas.width / viewW;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       renderWorld(
@@ -738,7 +886,9 @@ export default function App() {
           valkyrie: valkyrieFramesRef.current,
           custom: null,
           spriteConfig: spriteConfigRef.current,
-          remotePlayers: mpRef.current?.getRemotePlayers(),
+          localTintHex: outfitRef.current.tintHex,
+          mpCollisions: collisionsActive,
+          remotePlayers: interpolatedRemotes,
         },
         viewW,
         viewH,
@@ -814,6 +964,7 @@ export default function App() {
                       }`}
                     />
                   )}
+                  {hud.isFreefall && <Wind className="w-3 h-3 text-[#7dd3fc]" />}
                   <span>
                     Niveau {hud.levelIndex + 1}/{LEVEL_COUNT}
                   </span>
@@ -834,7 +985,7 @@ export default function App() {
 
               <div className="hidden lg:block w-28">
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase text-white hud-text-stroke-sm leading-none mb-1">
-                  <span>Drapeau</span>
+                  <span>{hud.isFreefall ? 'Chute' : 'Drapeau'}</span>
                   <span className="font-mono-num">{hud.progressPct}%</span>
                 </div>
                 <div className="h-3 rounded-full bg-[#1e293b]/80 border-2 border-[#181822] overflow-hidden">
@@ -999,6 +1150,11 @@ export default function App() {
           {/* Live mini leaderboard when connected in multiplayer */}
           {mpSnap.status === 'connected' && mpSnap.roster.length > 0 && (
             <div className="hidden sm:flex flex-wrap items-center gap-1.5 self-start pointer-events-none mt-1">
+              {mpSnap.collisionsEnabled && (
+                <div className="px-2 py-1 rounded-md bg-[#ea580c]/90 border border-white/40 text-white text-[10px] font-bold uppercase tracking-wider">
+                  Collisions ON
+                </div>
+              )}
               {mpSnap.roster.map((p) => (
                 <div
                   key={p.id}
@@ -1069,7 +1225,7 @@ export default function App() {
             </div>
             <button
               type="button"
-              aria-label="Sauter"
+              aria-label={hud.isFreefall ? 'Freiner la chute' : 'Sauter'}
               onPointerDown={() => {
                 audioRef.current.unlock();
                 touchRef.current.jump = true;
@@ -1086,7 +1242,7 @@ export default function App() {
               }}
               className="arcade-btn px-6 h-14 rounded-xl bg-[#f59e0b] text-[#2b2118] font-display text-lg font-bold"
             >
-              Saut
+              {hud.isFreefall ? 'Frein' : 'Saut'}
             </button>
           </div>
         </div>
@@ -1123,7 +1279,7 @@ export default function App() {
               className="arcade-btn px-3.5 py-2 rounded-lg bg-[#fff9eb] hover:bg-[#fef3c7] text-[#2b2118] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <LayoutGrid className="w-4 h-4 text-[#0284c7]" />
-              20 niveaux
+              {LEVEL_COUNT} niveaux
             </button>
             <button
               type="button"
@@ -1258,6 +1414,22 @@ export default function App() {
               <Play className="w-6 h-6 fill-white" />
               Jouer
             </button>
+
+            <div className="mt-4">
+              <DifficultySelector
+                value={difficulty}
+                onChange={handleDifficultyChange}
+                variant="onDark"
+              />
+            </div>
+
+            <div className="mt-3">
+              <OutfitColorPicker
+                value={outfitId}
+                onChange={handleOutfitChange}
+                variant="onDark"
+              />
+            </div>
           </div>
 
           <div className="text-center text-xs sm:text-sm font-bold text-white hud-text-stroke-sm tracking-wide">
@@ -1276,9 +1448,16 @@ export default function App() {
         >
           <div className="pixel-panel rounded-2xl w-full max-w-xs p-6 text-center text-[#2b2118]">
             <h2 className="font-display text-3xl font-bold mb-1">Pause</h2>
-            <div className="text-xs font-semibold text-[#6b5642] mb-5">
+            <div className="text-xs font-semibold text-[#6b5642] mb-4">
               Niv. {hud.levelIndex + 1}/{LEVEL_COUNT} ({hud.levelName}) · Morts :{' '}
               <span className="font-mono-num">{hud.displayDeaths}</span>
+            </div>
+            <div className="mb-4">
+              <DifficultySelector
+                value={difficulty}
+                onChange={handleDifficultyChange}
+                variant="onLight"
+              />
             </div>
             <div className="flex flex-col gap-2.5">
               <button
@@ -1336,11 +1515,13 @@ export default function App() {
             <p className="text-sm text-[#6b5642] mb-4">
               {hasNextLevel
                 ? hud.levelIndex === 9
-                  ? 'Surface terminée ! Les 10 niveaux sous-terrains en auto-scroll t’attendent.'
+                  ? 'Monde 1 terminé ! Les 10 niveaux sous-terrains en auto-scroll t’attendent.'
+                  : hud.levelIndex === 19
+                  ? 'Monde 2 terminé ! Place au Monde 3 : Chute libre entre les blocs pic !'
                   : hud.displayDeaths <= 0
                   ? 'Score parfait ! Prêt pour la suite ?'
                   : `${hud.levelName} vaincu — le prochain pique davantage.`
-                : 'Incroyable ! Tu as survécu aux 20 niveaux de Rage Elrik Rage !'}
+                : `Incroyable ! Tu as survécu aux ${LEVEL_COUNT} niveaux de Rage Elrik Rage !`}
             </p>
 
             <div className="grid grid-cols-3 gap-2 mb-5">
@@ -1393,6 +1574,8 @@ export default function App() {
         open={levelsOpen}
         onClose={() => setLevelsOpen(false)}
         currentLevel={hud.levelIndex}
+        difficulty={difficulty}
+        onDifficultyChange={handleDifficultyChange}
         completedLevels={completedLevels}
         bestTimes={bestTimes}
         onSelectLevel={(idx) => selectLevel(idx, true)}
@@ -1413,6 +1596,10 @@ export default function App() {
         snapshot={mpSnap}
         playerName={mpName}
         onPlayerNameChange={handleMpNameChange}
+        outfitId={outfitId}
+        onOutfitChange={handleOutfitChange}
+        collisionsEnabled={mpCollisionsPref}
+        onCollisionsChange={handleCollisionsChange}
         initialJoinCode={initialJoinCode}
         currentLevel={hud.levelIndex}
         onHostRoom={handleHostRoom}

@@ -4,6 +4,12 @@ import {
   AIR_DECEL,
   COYOTE_TIME,
   DOUBLE_JUMP_VY,
+  Difficulty,
+  FREEFALL_ACCEL,
+  FREEFALL_BRAKE_MULT,
+  FREEFALL_DECEL,
+  FREEFALL_DIVE_MULT,
+  FREEFALL_MOVE_SPEED,
   GRAVITY_DOWN,
   GRAVITY_UP,
   GROUND_ACCEL,
@@ -21,6 +27,7 @@ import {
   Particle,
   Player,
   RESPAWN_DELAY,
+  RemotePlayerState,
   SKID_DECEL,
   SKID_DURATION,
   TILE_SIZE,
@@ -135,11 +142,16 @@ export function createPlayer(spawnX: number, spawnY: number): Player {
   };
 }
 
-export function createInitialWorld(bestTime: number | null = null, levelIndex = 0): WorldState {
-  const level = buildLevel(levelIndex);
+export function createInitialWorld(
+  bestTime: number | null = null,
+  levelIndex = 0,
+  difficulty: Difficulty = 'max'
+): WorldState {
+  const level = buildLevel(levelIndex, difficulty);
   const initialChaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
   return {
     mode: 'title',
+    difficulty,
     levelIndex: level.index,
     level,
     player: createPlayer(level.spawnX, level.spawnY),
@@ -149,6 +161,7 @@ export function createInitialWorld(bestTime: number | null = null, levelIndex = 
     coinsCollected: 0,
     trapsTriggered: 0,
     cameraX: 0,
+    cameraY: 0,
     chaseX: initialChaseX,
     scrollGraceTimer: level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0,
     shakeTrauma: 0,
@@ -168,9 +181,12 @@ export function loadLevelIntoWorld(
   world: WorldState,
   levelIndex: number,
   bestTime: number | null = null,
-  startPlaying = true
+  startPlaying = true,
+  difficulty?: Difficulty
 ): void {
-  const level = buildLevel(levelIndex);
+  const nextDifficulty = difficulty ?? world.difficulty ?? 'max';
+  const level = buildLevel(levelIndex, nextDifficulty);
+  world.difficulty = nextDifficulty;
   world.levelIndex = level.index;
   world.level = level;
   world.player = createPlayer(level.spawnX, level.spawnY);
@@ -180,6 +196,7 @@ export function loadLevelIntoWorld(
   world.coinsCollected = 0;
   world.trapsTriggered = 0;
   world.cameraX = 0;
+  world.cameraY = 0;
   world.chaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
   world.scrollGraceTimer = level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0;
   world.shakeTrauma = 0;
@@ -233,6 +250,12 @@ export function resetLevelEntities(level: LevelData): void {
     p.vx = 0;
     p.vy = 0;
   }
+  for (const sb of level.spikeBlocks) {
+    sb.x = sb.origX;
+    sb.y = sb.origY;
+    sb.trollTriggered = false;
+    sb.trollProgress = 0;
+  }
   for (const c of level.coins) {
     if (c.kind === 'trap' || c.kind === 'normal') {
       c.collected = false;
@@ -244,9 +267,18 @@ export function resetLevelEntities(level: LevelData): void {
 export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
   const { level } = world;
   resetLevelEntities(level);
-  const spawnX = keepCheckpoint && world.checkpointReached ? level.checkpoint.x : level.spawnX;
+  const spawnX =
+    keepCheckpoint && world.checkpointReached
+      ? level.freefall
+        ? level.checkpoint.x - PLAYER_HITBOX_W / 2
+        : level.checkpoint.x
+      : level.spawnX;
   const spawnY =
-    keepCheckpoint && world.checkpointReached ? level.checkpoint.y - PLAYER_HITBOX_H : level.spawnY;
+    keepCheckpoint && world.checkpointReached
+      ? level.freefall
+        ? level.checkpoint.y - 40
+        : level.checkpoint.y - PLAYER_HITBOX_H
+      : level.spawnY;
 
   world.player = createPlayer(spawnX, spawnY);
   world.hitstopTimer = 0;
@@ -267,7 +299,13 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
       c.collected = false;
     }
   }
-  world.cameraX = Math.max(0, spawnX - 240);
+  if (level.freefall) {
+    world.cameraX = 0;
+    world.cameraY = Math.max(0, spawnY - 170);
+  } else {
+    world.cameraX = Math.max(0, spawnX - 240);
+    world.cameraY = 0;
+  }
   world.chaseX = level.scrollSpeed > 0 ? spawnX - CHASE_START_OFFSET : -9999;
   world.scrollGraceTimer = level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0;
 }
@@ -330,20 +368,32 @@ export function killPlayer(world: WorldState, reasonX?: number, reasonY?: number
 }
 
 export function getHudSnapshot(world: WorldState): HudSnapshot {
-  const maxGoalX = Math.max(1, world.level.goal.x - world.level.spawnX);
-  const progressPct = Math.max(
-    0,
-    Math.min(100, Math.round(((world.player.x - world.level.spawnX) / maxGoalX) * 100))
-  );
+  let progressPct = 0;
+  if (world.level.freefall) {
+    const maxDrop = Math.max(1, world.level.goal.y - world.level.spawnY);
+    progressPct = Math.max(
+      0,
+      Math.min(100, Math.round(((world.player.y + world.player.h - world.level.spawnY) / maxDrop) * 100))
+    );
+  } else {
+    const maxGoalX = Math.max(1, world.level.goal.x - world.level.spawnX);
+    progressPct = Math.max(
+      0,
+      Math.min(100, Math.round(((world.player.x - world.level.spawnX) / maxGoalX) * 100))
+    );
+  }
   const chaseClose =
     world.level.scrollSpeed > 0 && world.player.x - world.chaseX < 180;
   return {
     mode: world.mode,
+    difficulty: world.difficulty,
     levelIndex: world.levelIndex,
     levelName: world.level.name,
     levelDifficulty: world.level.difficulty,
     isUnderground: world.level.underground,
+    isFreefall: world.level.freefall,
     scrollSpeed: world.level.scrollSpeed,
+    fallSpeed: world.level.fallSpeed,
     chaseClose,
     displayDeaths: world.deaths - world.mercyBonus,
     realDeaths: world.deaths,
@@ -431,6 +481,12 @@ export function stepWorld(
     if (p.respawnTimer <= 0) {
       respawnPlayer(world, true);
     }
+    return;
+  }
+
+  // Delegate World 3 vertical free-fall gameplay cleanly
+  if (level.freefall) {
+    stepFreefallWorld(world, input, dt);
     return;
   }
 
@@ -976,3 +1032,258 @@ export function stepWorld(
     world.cameraX = minCamX;
   }
 }
+
+function stepFreefallWorld(world: WorldState, input: InputState, dt: number): void {
+  const { level, player: p } = world;
+  p.aliveTime += dt;
+  p.animTime += dt;
+  p.grounded = false;
+  p.onPlatformId = null;
+  p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
+  p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
+
+  // Snappy horizontal air steering
+  const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  if (moveDir !== 0) {
+    if (moveDir !== p.facing) {
+      p.facing = moveDir as 1 | -1;
+      p.skidTimer = 0.14;
+      p.skidMaxDuration = 0.14;
+    }
+    p.vx += moveDir * FREEFALL_ACCEL * dt;
+    if (p.vx > FREEFALL_MOVE_SPEED) p.vx = FREEFALL_MOVE_SPEED;
+    if (p.vx < -FREEFALL_MOVE_SPEED) p.vx = -FREEFALL_MOVE_SPEED;
+  } else {
+    if (Math.abs(p.vx) <= FREEFALL_DECEL * dt) {
+      p.vx = 0;
+    } else {
+      p.vx -= Math.sign(p.vx) * FREEFALL_DECEL * dt;
+    }
+  }
+  if (p.skidTimer > 0) p.skidTimer = Math.max(0, p.skidTimer - dt);
+
+  p.x += p.vx * dt;
+  const minX = 6;
+  const maxX = level.shaftWidth - p.w - 6;
+  if (p.x < minX) {
+    p.x = minX;
+    p.vx = 0;
+  } else if (p.x > maxX) {
+    p.x = maxX;
+    p.vx = 0;
+  }
+
+  // Vertical descent speed: hold Jump/Up to air-brake, hold Down to dive faster
+  let speedMult = 1;
+  if (input.jumpHeld) {
+    speedMult = FREEFALL_BRAKE_MULT;
+  } else if (input.down) {
+    speedMult = FREEFALL_DIVE_MULT;
+  }
+  const targetVy = level.fallSpeed * speedMult;
+  p.vy += (targetVy - p.vy) * Math.min(1, dt * 10);
+  p.y += p.vy * dt;
+
+  // Expressive aerial animation: doubleJump pose when braking, jump pose when plunging
+  p.action = input.jumpHeld ? 'doubleJump' : 'jump';
+  p.idleTime = 0;
+
+  // Subtle upward rushing wind streaks scaled to fall speed
+  if (Math.random() < dt * (input.jumpHeld ? 7 : 16)) {
+    spawnParticle(world.particles, {
+      x: 20 + Math.random() * (level.shaftWidth - 40),
+      y: p.y + 420 + Math.random() * 140,
+      vx: 0,
+      vy: -240 - Math.random() * 140,
+      size: 3,
+      color: input.jumpHeld ? 'rgba(224,242,254,0.85)' : 'rgba(255,255,255,0.6)',
+      maxLife: 0.42,
+      gravity: 0,
+      shape: 'square',
+    });
+  }
+
+  // Update moving & surprise-sliding spike blocks + lethal instant-death check
+  for (const sb of level.spikeBlocks) {
+    let bx = sb.origX;
+
+    if (sb.moveAmpX !== 0 && sb.moveSpeed !== 0) {
+      bx += Math.sin(world.elapsedTime * sb.moveSpeed + sb.movePhase) * sb.moveAmpX;
+    }
+
+    if (sb.trollTriggerDist !== undefined && sb.trollShiftX !== undefined) {
+      const vertDist = sb.origY - (p.y + p.h);
+      if (!sb.trollTriggered && vertDist <= sb.trollTriggerDist && vertDist > -80) {
+        sb.trollTriggered = true;
+        world.trapsTriggered += 1;
+        world.events.push({ type: 'platformDodge', x: sb.x + sb.w / 2, y: sb.y });
+      }
+      if (sb.trollTriggered) {
+        sb.trollProgress = Math.min(1, (sb.trollProgress ?? 0) + dt * 3.8);
+        const eased = 1 - Math.pow(1 - sb.trollProgress, 3);
+        bx += sb.trollShiftX * eased;
+      }
+    }
+
+    sb.x = Math.max(0, Math.min(level.shaftWidth - sb.w, bx));
+
+    // Slightly forgiving 5px inset so near-misses feel thrilling and fair
+    const inset = 5;
+    if (
+      rectsOverlap(
+        p.x,
+        p.y,
+        p.w,
+        p.h,
+        sb.x + inset,
+        sb.y + inset,
+        sb.w - inset * 2,
+        sb.h - inset * 2
+      )
+    ) {
+      killPlayer(world, p.x + p.w / 2, p.y + p.h / 2);
+      return;
+    }
+  }
+
+  // Coins & -1 mercy stars
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    const dx = p.x + p.w / 2 - c.x;
+    const dy = p.y + p.h / 2 - c.y;
+    const hitR = c.r + 16;
+    if (dx * dx + dy * dy <= hitR * hitR) {
+      c.collected = true;
+      world.coinsCollected += 1;
+      if (c.kind === 'mercy') {
+        world.mercyBonus += 1;
+        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 16,
+          text: '-1 Mort !',
+          color: '#6ee7b7',
+          life: 1.3,
+          maxLife: 1.3,
+        });
+      } else {
+        world.events.push({ type: 'coin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 7, '#fde047', 120, 180, 4);
+      }
+    }
+  }
+
+  // Mid-shaft Checkpoint banner
+  if (!level.checkpoint.activated && p.y + p.h >= level.checkpoint.y) {
+    level.checkpoint.activated = true;
+    world.checkpointReached = true;
+    world.events.push({ type: 'checkpoint', x: level.checkpoint.x, y: level.checkpoint.y });
+    spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 14, '#38bdf8', 160, 120, 5);
+    world.floatingTexts.push({
+      x: level.shaftWidth / 2,
+      y: level.checkpoint.y - 24,
+      text: 'Checkpoint !',
+      color: '#bae6fd',
+      life: 1.4,
+      maxLife: 1.4,
+    });
+  }
+
+  // Safe bottom landing floor -> Victory!
+  if (p.y + p.h >= level.goal.y) {
+    p.y = level.goal.y - p.h;
+    p.vy = 0;
+    p.grounded = true;
+    level.goal.reached = true;
+    world.mode = 'victory';
+    if (world.bestTime === null || world.elapsedTime < world.bestTime) {
+      world.bestTime = world.elapsedTime;
+    }
+    world.events.push({ type: 'victory', x: level.goal.x, y: level.goal.y - 80 });
+    spawnBurst(world.particles, p.x + p.w / 2, p.y, 24, '#facc15', 240, 220, 6);
+    spawnBurst(world.particles, level.goal.x, level.goal.y - 100, 18, '#fb7185', 200, 220, 5);
+    return;
+  }
+
+  // Keep player near upper third of viewport (~72% forward look-down sightline!)
+  const maxCamY = Math.max(0, level.height - 720);
+  const targetCamY = Math.max(0, Math.min(maxCamY, p.y - 190));
+  world.cameraY += (targetCamY - world.cameraY) * Math.min(1, dt * 11);
+}
+
+/**
+ * Resolves optional arcade player-vs-player collisions between the local player
+ * and connected remote friends on the same level (head-stomp boost + playful bump).
+ */
+export function resolveRemotePlayerCollisions(
+  world: WorldState,
+  remotePlayers: RemotePlayerState[] | undefined,
+  enabled: boolean
+): number {
+  if (!enabled || world.mode !== 'playing' || world.player.dead) return 0;
+  if (!remotePlayers || remotePlayers.length === 0) return 0;
+
+  const p = world.player;
+  const level = world.level;
+  let hits = 0;
+
+  for (const rp of remotePlayers) {
+    if (rp.levelIndex !== level.index || rp.dead || rp.finished) continue;
+
+    if (!rectsOverlap(p.x, p.y, p.w, p.h, rp.x, rp.y, PLAYER_HITBOX_W, PLAYER_HITBOX_H)) {
+      continue;
+    }
+
+    const overlapLeft = p.x + p.w - rp.x;
+    const overlapRight = rp.x + PLAYER_HITBOX_W - p.x;
+    const overlapTop = p.y + p.h - rp.y;
+    const overlapBottom = rp.y + PLAYER_HITBOX_H - p.y;
+    const minOverlapX = Math.min(overlapLeft, overlapRight);
+    const minOverlapY = Math.min(overlapTop, overlapBottom);
+
+    hits += 1;
+
+    if (!level.freefall && minOverlapY <= minOverlapX && overlapTop < overlapBottom && p.vy >= -40) {
+      // Head-stomp bounce off a friend!
+      p.y = rp.y - p.h;
+      p.vy = -445;
+      p.grounded = false;
+      p.jumpsRemaining = Math.max(p.jumpsRemaining, 1);
+      p.squashX = 0.8;
+      p.squashY = 1.24;
+      spawnBurst(world.particles, p.x + p.w / 2, rp.y, 6, rp.color, 110, 260, 4);
+    } else if (!level.freefall && minOverlapY < minOverlapX && overlapBottom <= overlapTop && p.vy < 0) {
+      // Light bonk when jumping into a friend from underneath
+      p.y = rp.y + PLAYER_HITBOX_H;
+      p.vy = Math.max(p.vy, 60);
+    } else {
+      // Playful horizontal shoulder-bump (works cleanly in both platformer & free-fall!)
+      const pushDir = p.x + p.w / 2 < rp.x + PLAYER_HITBOX_W / 2 ? -1 : 1;
+      const pushDist = (pushDir < 0 ? overlapLeft : overlapRight) + 2;
+      p.x += pushDir * pushDist;
+      if (level.freefall) {
+        p.x = Math.max(6, Math.min(level.shaftWidth - p.w - 6, p.x));
+      } else {
+        p.x = Math.max(0, Math.min(level.width - p.w, p.x));
+      }
+      const bumpSpeed = Math.max(Math.abs(p.vx) * 0.72, level.freefall ? 245 : 210);
+      p.vx = pushDir * bumpSpeed;
+      p.squashX = 1.22;
+      p.squashY = 0.84;
+      spawnBurst(
+        world.particles,
+        p.x + p.w / 2 - pushDir * (p.w / 2),
+        p.y + p.h * 0.55,
+        5,
+        rp.color,
+        120,
+        220,
+        4
+      );
+    }
+  }
+
+  return hits;
+}
+

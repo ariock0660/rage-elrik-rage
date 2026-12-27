@@ -1,4 +1,4 @@
-import { ActionFrames, drawPlaceholderCharacter } from './sprites';
+import { ActionFrames, drawPlaceholderCharacter, getTintedActionFrames } from './sprites';
 import {
   Coin,
   FallingBlock,
@@ -8,6 +8,7 @@ import {
   PLAYER_VISUAL_H,
   RemotePlayerState,
   Spike,
+  SpikeBlock,
   SpritesheetConfig,
   TILE_SIZE,
   Tile,
@@ -19,6 +20,8 @@ export interface RenderResources {
   valkyrie: ActionFrames | null;
   custom: ActionFrames | null;
   spriteConfig: SpritesheetConfig;
+  localTintHex?: string | null;
+  mpCollisions?: boolean;
   remotePlayers?: RemotePlayerState[];
 }
 
@@ -574,6 +577,264 @@ function drawFallingBlock(ctx: CanvasRenderingContext2D, fb: FallingBlock, time:
   }
 }
 
+function drawFreefallBg(
+  ctx: CanvasRenderingContext2D,
+  camY: number,
+  worldViewW: number,
+  worldViewH: number,
+  shaftWidth: number,
+  time: number,
+  accent: string,
+  dark: string
+): void {
+  const shaftLeft = (worldViewW - shaftWidth) / 2;
+  const shaftRight = shaftLeft + shaftWidth;
+
+  // Rushing background speed clouds / mist streaks outside & faintly inside shaft
+  const cloudParallax = camY * 0.28;
+  const cloudSpacing = 220;
+  const cStart = Math.floor((cloudParallax - 160) / cloudSpacing);
+  const cEnd = Math.ceil((cloudParallax + worldViewH + 160) / cloudSpacing);
+  for (let i = cStart; i <= cEnd; i++) {
+    const cy = i * cloudSpacing - cloudParallax;
+    const isLeft = Math.abs(i) % 2 === 0;
+    const cx = isLeft ? shaftLeft + 90 + ((Math.abs(i * 47) % 3) * 65) : shaftRight - 140 - ((Math.abs(i * 53) % 3) * 60);
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(cx - 56, cy, 112, 24, 12);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(cx - 34, cy - 12, 68, 20, 10);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Crisp vertical wind-speed lines rushing upward inside the shaft
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 2;
+  const streakCount = 16;
+  for (let i = 0; i < streakCount; i++) {
+    const sx = shaftLeft + 24 + ((i * 173) % (shaftWidth - 48));
+    const period = worldViewH + 160;
+    const sy = (((i * 97 - camY * (0.75 + (i % 3) * 0.18) - time * 140) % period) + period) % period - 80;
+    const len = 34 + (i % 4) * 18;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, sy + len);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Solid left & right cliff borders framing the free-fall shaft cleanly
+  const drawBorder = (bx: number, bw: number, isLeft: boolean) => {
+    if (bw <= 0) return;
+    ctx.fillStyle = dark;
+    ctx.fillRect(bx, 0, bw, worldViewH);
+
+    // Subtle stratified cliff bands scrolling up smoothly
+    const bandH = 64;
+    const offset = ((camY % bandH) + bandH) % bandH;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let y = -bandH - offset; y < worldViewH + bandH; y += bandH * 2) {
+      ctx.fillRect(bx, y, bw, bandH * 0.5);
+    }
+
+    // Crisp hazard inner steel rim along the shaft boundary
+    const rimX = isLeft ? bx + bw - 8 : bx;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(rimX, 0, 8, worldViewH);
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.65;
+    ctx.fillRect(isLeft ? bx + bw - 3 : bx, 0, 3, worldViewH);
+    ctx.globalAlpha = 1;
+  };
+
+  drawBorder(0, Math.max(0, shaftLeft), true);
+  drawBorder(shaftRight, Math.max(0, worldViewW - shaftRight), false);
+}
+
+function drawSpikeBlock(
+  ctx: CanvasRenderingContext2D,
+  sb: SpikeBlock,
+  shaftWidth: number,
+  time: number
+): void {
+  const { x, y, w, h } = sb;
+
+  // Motion rail hint for oscillating / sliding spike blocks
+  if (sb.moveAmpX !== 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 7]);
+    ctx.beginPath();
+    ctx.moveTo(sb.origX - sb.moveAmpX + w / 2, y + h / 2);
+    ctx.lineTo(sb.origX + sb.moveAmpX + w / 2, y + h / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Subtle warning rail arrow for surprise troll-slide blocks
+  if (sb.trollShiftX !== undefined && !sb.trollTriggered) {
+    const dir = Math.sign(sb.trollShiftX);
+    const arrowX = dir > 0 ? x + w + 18 : x - 18;
+    const pulse = 0.45 + 0.4 * Math.sin(time * 9);
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold 20px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dir > 0 ? '▸' : '◂', arrowX, y + h / 2);
+    ctx.restore();
+  }
+
+  const spikeLen = 11;
+  const toothSpan = 16;
+
+  // Crisp metallic spikes protruding from exposed edges (skip edges buried in shaft wall)
+  const drawEdgeSpikes = (count: number, side: 'top' | 'bottom' | 'left' | 'right') => {
+    for (let i = 0; i < count; i++) {
+      ctx.beginPath();
+      if (side === 'top') {
+        const sx = x + 3 + (i * (w - 6)) / count;
+        const sw = (w - 6) / count;
+        ctx.moveTo(sx, y + 1);
+        ctx.lineTo(sx + sw / 2, y - spikeLen);
+        ctx.lineTo(sx + sw, y + 1);
+      } else if (side === 'bottom') {
+        const sx = x + 3 + (i * (w - 6)) / count;
+        const sw = (w - 6) / count;
+        ctx.moveTo(sx, y + h - 1);
+        ctx.lineTo(sx + sw / 2, y + h + spikeLen);
+        ctx.lineTo(sx + sw, y + h - 1);
+      } else if (side === 'left') {
+        const sy = y + 3 + (i * (h - 6)) / count;
+        const sh = (h - 6) / count;
+        ctx.moveTo(x + 1, sy);
+        ctx.lineTo(x - spikeLen, sy + sh / 2);
+        ctx.lineTo(x + 1, sy + sh);
+      } else {
+        const sy = y + 3 + (i * (h - 6)) / count;
+        const sh = (h - 6) / count;
+        ctx.moveTo(x + w - 1, sy);
+        ctx.lineTo(x + w + spikeLen, sy + sh / 2);
+        ctx.lineTo(x + w - 1, sy + sh);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  };
+
+  const hCount = Math.max(2, Math.round(w / toothSpan));
+  const vCount = Math.max(2, Math.round(h / toothSpan));
+  drawEdgeSpikes(hCount, 'top');
+  drawEdgeSpikes(hCount, 'bottom');
+  if (x > 2) drawEdgeSpikes(vCount, 'left');
+  if (x + w < shaftWidth - 2) drawEdgeSpikes(vCount, 'right');
+
+  // Heavy dark crimson-iron core body
+  const isDanger = sb.trollTriggered || sb.moveAmpX !== 0;
+  ctx.fillStyle = isDanger ? '#7f1d1d' : '#1e293b';
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.fill();
+
+  // Inner armored plate bevel
+  ctx.fillStyle = isDanger ? '#b91c1c' : '#334155';
+  ctx.beginPath();
+  ctx.roundRect(x + 4, y + 4, w - 8, h - 8, 3);
+  ctx.fill();
+
+  // Bright top hazard stripe
+  ctx.fillStyle = isDanger ? '#f97316' : '#ef4444';
+  ctx.fillRect(x + 5, y + 5, w - 10, 5);
+
+  // Subtle vertical steel plate seams across wide blocks for solid industrial weight
+  if (w >= 96) {
+    ctx.strokeStyle = 'rgba(15,23,42,0.45)';
+    ctx.lineWidth = 2;
+    for (let sx = x + 48; sx < x + w - 16; sx += 48) {
+      ctx.beginPath();
+      ctx.moveTo(sx, y + 10);
+      ctx.lineTo(sx, y + h - 5);
+      ctx.stroke();
+    }
+  }
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.stroke();
+
+  // Corner iron rivets
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(x + 7, y + 13, 3.5, 3.5);
+  ctx.fillRect(x + w - 10.5, y + 13, 3.5, 3.5);
+  ctx.fillRect(x + 7, y + h - 10.5, 3.5, 3.5);
+  ctx.fillRect(x + w - 10.5, y + h - 10.5, 3.5, 3.5);
+
+  // Bold menacing eyes + angled brows on spike blocks
+  if (w >= 44 && h >= 40) {
+    const cx = x + w / 2;
+    const cy = y + h / 2 + 4;
+    ctx.fillStyle = isDanger ? '#fef08a' : '#f8fafc';
+    ctx.fillRect(cx - 13, cy - 5, 9, 8);
+    ctx.fillRect(cx + 4, cy - 5, 9, 8);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx - 10, cy - 3, 4, 4.5);
+    ctx.fillRect(cx + 6, cy - 3, 4, 4.5);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 15, cy - 9);
+    ctx.lineTo(cx - 3, cy - 5);
+    ctx.moveTo(cx + 15, cy - 9);
+    ctx.lineTo(cx + 3, cy - 5);
+    ctx.stroke();
+  }
+}
+
+function drawFreefallCheckpoint(
+  ctx: CanvasRenderingContext2D,
+  shaftWidth: number,
+  y: number,
+  active: boolean
+): void {
+  ctx.save();
+  ctx.strokeStyle = active ? '#38bdf8' : 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.beginPath();
+  ctx.moveTo(10, y);
+  ctx.lineTo(shaftWidth - 10, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = active ? '#0284c7' : 'rgba(15,23,42,0.78)';
+  ctx.beginPath();
+  ctx.roundRect(shaftWidth / 2 - 64, y - 14, 128, 28, 8);
+  ctx.fill();
+  ctx.strokeStyle = active ? '#bae6fd' : '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 12px Fredoka, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(active ? 'CHECKPOINT ✓' : 'CHECKPOINT', shaftWidth / 2, y + 1);
+  ctx.restore();
+}
+
 function drawMovingPlatform(ctx: CanvasRenderingContext2D, p: MovingPlatform): void {
   // Subtle dashed rail hint after dodge
   if (p.dodged) {
@@ -765,12 +1026,12 @@ function drawPlayer(
   const footY = p.y + p.h;
 
   // Pick active sprite set
-  const { spriteConfig, valkyrie, custom } = resources;
+  const { spriteConfig, valkyrie, custom, localTintHex } = resources;
   let activeFrames: ActionFrames | null = null;
   if (spriteConfig.mode === 'custom' && custom) {
     activeFrames = custom;
   } else if (spriteConfig.mode === 'valkyrie' && valkyrie) {
-    activeFrames = valkyrie;
+    activeFrames = getTintedActionFrames(valkyrie, localTintHex);
   }
 
   const isIdle =
@@ -829,6 +1090,17 @@ function drawPlayer(
     ctx.translate(0, PLAYER_VISUAL_H * 0.45);
   }
 
+  // Subtle air-brake wind arc beneath player during free-fall braking
+  if (world.level.freefall && p.action === 'doubleJump' && !p.dead) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(224,242,254,0.85)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, -PLAYER_VISUAL_H - 6, 26, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Horizontal flip according to facing direction (`ctx.scale(-1, 1)`)
   ctx.scale(p.facing * p.squashX * breathScaleX, p.squashY * breathScaleY);
 
@@ -871,12 +1143,13 @@ function drawRemotePlayer(
   const footX = rp.x + PLAYER_HITBOX_W / 2;
   const footY = rp.y + PLAYER_HITBOX_H;
 
-  const { spriteConfig, valkyrie, custom } = resources;
+  const { spriteConfig, valkyrie, custom, mpCollisions } = resources;
   let activeFrames: ActionFrames | null = null;
   if (spriteConfig.mode === 'custom' && custom) {
     activeFrames = custom;
   } else if (spriteConfig.mode === 'valkyrie' && valkyrie) {
-    activeFrames = valkyrie;
+    const tint = rp.tintHex !== undefined ? rp.tintHex : rp.color;
+    activeFrames = getTintedActionFrames(valkyrie, tint);
   }
 
   const isIdle = !rp.dead && rp.grounded && rp.action !== 'turn' && Math.abs(rp.vx) < 12;
@@ -922,7 +1195,7 @@ function drawRemotePlayer(
   }
 
   ctx.save();
-  ctx.globalAlpha = rp.dead ? 0.45 : 0.78;
+  ctx.globalAlpha = rp.dead ? 0.45 : mpCollisions ? 0.94 : 0.78;
   if (rp.dead) {
     ctx.translate(0, -PLAYER_VISUAL_H * 0.45);
     ctx.rotate(rp.deathRot);
@@ -988,6 +1261,203 @@ export function renderWorld(
   viewH: number,
   time: number
 ): void {
+  const { level } = world;
+
+  // World 3 vertical free-fall renderer (auto-fits shaft width on narrow mobile viewports!)
+  if (level.freefall) {
+    const scale = Math.min(viewH / WORLD_HEIGHT, viewW / (level.shaftWidth + 16));
+    const worldViewW = viewW / scale;
+    const worldViewH = viewH / scale;
+    const shaftLeft = (worldViewW - level.shaftWidth) / 2;
+
+    ctx.save();
+    const theme = level.theme;
+    const sky = ctx.createLinearGradient(0, 0, 0, viewH);
+    sky.addColorStop(0, theme.skyTop);
+    sky.addColorStop(0.62, theme.skyMid);
+    sky.addColorStop(1, theme.skyBot);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    ctx.scale(scale, scale);
+
+    drawFreefallBg(
+      ctx,
+      world.cameraY,
+      worldViewW,
+      worldViewH,
+      level.shaftWidth,
+      time,
+      theme.hillLight,
+      theme.hillDark
+    );
+
+    const shakeAmt = world.shakeTrauma * world.shakeTrauma * 12;
+    const shakeX = (Math.random() * 2 - 1) * shakeAmt;
+    const shakeY = (Math.random() * 2 - 1) * shakeAmt;
+
+    ctx.save();
+    ctx.translate(Math.round(shaftLeft + shakeX), -Math.round(world.cameraY + shakeY));
+
+    const minVisY = world.cameraY - 140;
+    const maxVisY = world.cameraY + worldViewH + 140;
+
+    // Subtle mid-shaft checkpoint banner
+    if (level.checkpoint.y > minVisY && level.checkpoint.y < maxVisY) {
+      drawFreefallCheckpoint(ctx, level.shaftWidth, level.checkpoint.y, level.checkpoint.activated);
+    }
+
+    // Chalk X death markers
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (const dm of world.deathMarkers) {
+      if (dm.y < minVisY || dm.y > maxVisY) continue;
+      ctx.beginPath();
+      ctx.moveTo(dm.x - 6, dm.y - 6);
+      ctx.lineTo(dm.x + 6, dm.y + 6);
+      ctx.moveTo(dm.x + 6, dm.y - 6);
+      ctx.lineTo(dm.x - 6, dm.y + 6);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Signposts
+    for (const sign of level.signs) {
+      if (sign.y > minVisY && sign.y < maxVisY) {
+        drawSignpost(ctx, sign.x, sign.y, sign.text);
+      }
+    }
+
+    // Cushioned landing floor tiles at bottom of shaft
+    for (const t of level.tiles) {
+      if (t.y + t.h < minVisY || t.y > maxVisY) continue;
+      drawTile(ctx, t, time, false, theme.hillLight);
+    }
+
+    // Arrival victory flag at bottom
+    if (level.goal.y > minVisY - 220 && level.goal.y < maxVisY + 220) {
+      drawGoalFlag(ctx, level.goal.x, level.goal.y, level.goal.poleHeight, level.goal.wavePhase);
+    }
+
+    // Coins & -1 mercy stars
+    for (const c of level.coins) {
+      if (c.y + c.r < minVisY || c.y - c.r > maxVisY) continue;
+      drawCoin(ctx, c, time);
+    }
+
+    // Deadly 4-sided Spike Blocks
+    for (const sb of level.spikeBlocks) {
+      if (sb.y + sb.h < minVisY || sb.y > maxVisY) continue;
+      drawSpikeBlock(ctx, sb, level.shaftWidth, time);
+    }
+
+    // Remote P2P friends on the same free-fall level
+    const remotes = resources.remotePlayers;
+    if (remotes && remotes.length > 0) {
+      for (const rp of remotes) {
+        if (rp.levelIndex !== level.index) continue;
+        if (rp.y + 80 < minVisY || rp.y - 80 > maxVisY) continue;
+        drawRemotePlayer(ctx, rp, resources);
+      }
+    }
+
+    // Local player
+    drawPlayer(ctx, world, resources);
+
+    // Pooled wind & burst particles
+    for (let i = 0; i < world.particles.length; i++) {
+      const pt = world.particles[i];
+      if (!pt.active) continue;
+      const alpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (pt.shape === 'circle') {
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size * (0.6 + alpha * 0.4), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = pt.color;
+        const sz = pt.size * (0.5 + alpha * 0.5);
+        ctx.fillRect(pt.x - sz / 2, pt.y - sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // Floating sarcastic quips & popups
+    for (const ft of world.floatingTexts) {
+      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 18px Fredoka, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(24,24,34,0.92)';
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Off-screen vertical edge markers for P2P friends in free-fall
+    if (remotes && remotes.length > 0) {
+      let topIdx = 0;
+      let botIdx = 0;
+      for (const rp of remotes) {
+        if (rp.levelIndex !== level.index) continue;
+        const sy = rp.y - world.cameraY;
+        if (sy < 0) {
+          const ex = shaftLeft + level.shaftWidth / 2;
+          const ey = 74 + topIdx * 24;
+          topIdx++;
+          const text = `▲ ${rp.name} ${rp.progressPct}%`;
+          ctx.save();
+          ctx.font = '700 12px Fredoka, sans-serif';
+          const w = ctx.measureText(text).width + 14;
+          ctx.fillStyle = 'rgba(24,24,34,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(ex - w / 2, ey, w, 20, 6);
+          ctx.fill();
+          ctx.strokeStyle = rp.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = rp.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, ex, ey + 10);
+          ctx.restore();
+        } else if (sy > worldViewH) {
+          const ex = shaftLeft + level.shaftWidth / 2;
+          const ey = worldViewH - 36 - botIdx * 24;
+          botIdx++;
+          const text = `▼ ${rp.name} ${rp.progressPct}%`;
+          ctx.save();
+          ctx.font = '700 12px Fredoka, sans-serif';
+          const w = ctx.measureText(text).width + 14;
+          ctx.fillStyle = 'rgba(24,24,34,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(ex - w / 2, ey, w, 20, 6);
+          ctx.fill();
+          ctx.strokeStyle = rp.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = rp.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, ex, ey + 10);
+          ctx.restore();
+        }
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
+
   // Compute scale to show full vertical world cleanly while filling viewport
   const scale = viewH / WORLD_HEIGHT;
   const worldViewW = viewW / scale;
@@ -995,7 +1465,7 @@ export function renderWorld(
   ctx.save();
 
   // Dynamic sky gradient matched to the active level's mood palette
-  const theme = world.level.theme;
+  const theme = level.theme;
   const sky = ctx.createLinearGradient(0, 0, 0, viewH);
   sky.addColorStop(0, theme.skyTop);
   sky.addColorStop(0.62, theme.skyMid);
@@ -1006,7 +1476,7 @@ export function renderWorld(
   ctx.scale(scale, scale);
 
   // Parallax background (bright sky/hills on surface, cavern rock/stalactites underground)
-  const isUnderground = world.level.underground;
+  const isUnderground = level.underground;
   if (isUnderground) {
     drawUndergroundBg(ctx, world.cameraX, worldViewW, time, theme.hillLight, theme.hillDark);
   } else {
@@ -1022,7 +1492,6 @@ export function renderWorld(
   ctx.save();
   ctx.translate(-Math.round(world.cameraX + shakeX), Math.round(shakeY));
 
-  const { level } = world;
   const minVisX = world.cameraX - 120;
   const maxVisX = world.cameraX + worldViewW + 120;
 

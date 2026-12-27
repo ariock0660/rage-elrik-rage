@@ -1,17 +1,65 @@
 import {
   Coin,
+  Difficulty,
+  FREEFALL_SHAFT_WIDTH,
   FallingBlock,
   GROUND_ROW,
   LevelData,
   LevelTheme,
   MovingPlatform,
   PLAYER_HITBOX_H,
+  PLAYER_HITBOX_W,
   Spike,
+  SpikeBlock,
   TILE_SIZE,
   Tile,
   TileKind,
   WORLD_HEIGHT,
 } from './types';
+
+export interface DifficultyConfig {
+  id: Difficulty;
+  label: string;
+  shortDesc: string;
+  scrollMult: number;
+  fallMult: number;
+}
+
+export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
+  easy: {
+    id: 'easy',
+    label: 'Facile',
+    shortDesc: 'Beaucoup moins de pièges',
+    scrollMult: 0.78,
+    fallMult: 0.76,
+  },
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    shortDesc: 'Moins de pièges',
+    scrollMult: 0.89,
+    fallMult: 0.88,
+  },
+  max: {
+    id: 'max',
+    label: 'Max',
+    shortDesc: 'Tous les pièges (défaut)',
+    scrollMult: 1,
+    fallMult: 1,
+  },
+};
+
+export const DIFFICULTY_ORDER: Difficulty[] = ['easy', 'normal', 'max'];
+
+export function getEffectiveSpeed(
+  baseSpeed: number,
+  difficulty: Difficulty,
+  kind: 'scroll' | 'fall'
+): number {
+  if (baseSpeed <= 0) return 0;
+  const cfg = DIFFICULTY_CONFIGS[difficulty];
+  return Math.round(baseSpeed * (kind === 'scroll' ? cfg.scrollMult : cfg.fallMult));
+}
 
 export const SARCASTIC_QUIPS: string[] = [
   'Aïe, c’était prévisible.',
@@ -37,6 +85,8 @@ export interface LevelMeta {
   theme: LevelTheme;
   underground?: boolean;
   scrollSpeed?: number; // px/s forced left-wall auto-scroll
+  freefall?: boolean;
+  fallSpeed?: number; // px/s vertical free-fall speed (World 3)
 }
 
 const THEME_MEADOW: LevelTheme = {
@@ -112,6 +162,43 @@ const THEME_ABYSS: LevelTheme = {
   hillDark: '#1f0815',
 };
 
+// Free-fall World 3 atmospheric dive themes (bright high altitude → storm → sunset → volcanic → cosmic void)
+const THEME_SKY_DIVE: LevelTheme = {
+  skyTop: '#0284c7',
+  skyMid: '#38bdf8',
+  skyBot: '#e0f2fe',
+  hillLight: '#bae6fd',
+  hillDark: '#0369a1',
+};
+const THEME_STORM_DIVE: LevelTheme = {
+  skyTop: '#0f172a',
+  skyMid: '#1e3a5f',
+  skyBot: '#475569',
+  hillLight: '#38bdf8',
+  hillDark: '#0c192c',
+};
+const THEME_SUNSET_DIVE: LevelTheme = {
+  skyTop: '#4c1d95',
+  skyMid: '#db2777',
+  skyBot: '#fb923c',
+  hillLight: '#fde047',
+  hillDark: '#3b0764',
+};
+const THEME_EMBER_DIVE: LevelTheme = {
+  skyTop: '#1c0a09',
+  skyMid: '#7c2d12',
+  skyBot: '#ea580c',
+  hillLight: '#fb923c',
+  hillDark: '#140504',
+};
+const THEME_VOID_DIVE: LevelTheme = {
+  skyTop: '#090617',
+  skyMid: '#2e1065',
+  skyBot: '#881337',
+  hillLight: '#f43f5e',
+  hillDark: '#0f0721',
+};
+
 export const LEVEL_METAS: LevelMeta[] = [
   { index: 0, name: 'Prairie piégée', difficulty: 'Moyen', theme: THEME_MEADOW },
   { index: 1, name: 'Pluie de blocs', difficulty: 'Moyen+', theme: THEME_MEADOW },
@@ -134,6 +221,17 @@ export const LEVEL_METAS: LevelMeta[] = [
   { index: 17, name: 'Couloir infernal', difficulty: 'Infernal', theme: THEME_MAGMA, underground: true, scrollSpeed: 128 },
   { index: 18, name: 'Fosse d’Elrik', difficulty: 'Légendaire', theme: THEME_ABYSS, underground: true, scrollSpeed: 135 },
   { index: 19, name: 'Cœur de lave', difficulty: 'Ultime', theme: THEME_ABYSS, underground: true, scrollSpeed: 142 },
+  // 10 World 3 free-fall levels (dodge deadly spike blocks while plunging downward!)
+  { index: 20, name: 'Plongeon céleste', difficulty: 'Moyen+', theme: THEME_SKY_DIVE, freefall: true, fallSpeed: 240 },
+  { index: 21, name: 'Slalom des nuages', difficulty: 'Difficile-', theme: THEME_SKY_DIVE, freefall: true, fallSpeed: 260 },
+  { index: 22, name: 'Tempête d’acier', difficulty: 'Difficile', theme: THEME_STORM_DIVE, freefall: true, fallSpeed: 280 },
+  { index: 23, name: 'Pinces de foudre', difficulty: 'Difficile+', theme: THEME_STORM_DIVE, freefall: true, fallSpeed: 300 },
+  { index: 24, name: 'Aube écarlate', difficulty: 'Très difficile', theme: THEME_SUNSET_DIVE, freefall: true, fallSpeed: 320 },
+  { index: 25, name: 'Tunnel de pics', difficulty: 'Très difficile+', theme: THEME_SUNSET_DIVE, freefall: true, fallSpeed: 340 },
+  { index: 26, name: 'Pluie de cendres', difficulty: 'Extrême', theme: THEME_EMBER_DIVE, freefall: true, fallSpeed: 360 },
+  { index: 27, name: 'Gorge volcanique', difficulty: 'Sadique', theme: THEME_EMBER_DIVE, freefall: true, fallSpeed: 380 },
+  { index: 28, name: 'Gouffre d’Elrik', difficulty: 'Infernal', theme: THEME_VOID_DIVE, freefall: true, fallSpeed: 395 },
+  { index: 29, name: 'Chute ultime', difficulty: 'Ultime', theme: THEME_VOID_DIVE, freefall: true, fallSpeed: 415 },
 ];
 
 export const LEVEL_COUNT = LEVEL_METAS.length;
@@ -936,13 +1034,572 @@ function addUndergroundAmbush(b: Builder, tier: number): number {
   return goalX;
 }
 
+// ── World 3: Free-Fall Vertical Shaft Generator (Levels 21–30) ──────────────
+
+const FF_COLS = FREEFALL_SHAFT_WIDTH / TILE_SIZE; // 15 columns (0..14)
+
+interface FreefallBuilder {
+  spikeBlocks: SpikeBlock[];
+  coins: Coin[];
+  signs: { x: number; y: number; text: string }[];
+  y: number;
+  checkpointY: number;
+  uid: () => number;
+}
+
+function createFreefallBuilder(): FreefallBuilder {
+  let id = 1;
+  return {
+    spikeBlocks: [],
+    coins: [],
+    signs: [],
+    y: 0,
+    checkpointY: 0,
+    uid: () => id++,
+  };
+}
+
+function addSpikeBlock(
+  fb: FreefallBuilder,
+  col: number,
+  y: number,
+  wCols = 1,
+  hRows = 1,
+  opts?: {
+    moveAmpX?: number;
+    moveSpeed?: number;
+    movePhase?: number;
+    trollTriggerDist?: number;
+    trollShiftX?: number;
+  }
+) {
+  const x = col * TILE_SIZE;
+  const w = wCols * TILE_SIZE;
+  const h = hRows * TILE_SIZE;
+  fb.spikeBlocks.push({
+    id: fb.uid(),
+    x,
+    y,
+    w,
+    h,
+    origX: x,
+    origY: y,
+    moveAmpX: opts?.moveAmpX ?? 0,
+    moveSpeed: opts?.moveSpeed ?? 0,
+    movePhase: opts?.movePhase ?? 0,
+    trollTriggerDist: opts?.trollTriggerDist,
+    trollShiftX: opts?.trollShiftX,
+    trollTriggered: false,
+    trollProgress: 0,
+  });
+}
+
+function addFfCoin(fb: FreefallBuilder, colCenter: number, y: number, kind: Coin['kind'] = 'normal', label?: string) {
+  fb.coins.push({
+    id: fb.uid(),
+    x: colCenter * TILE_SIZE,
+    y,
+    r: kind === 'mercy' ? 18 : 13,
+    kind,
+    collected: false,
+    label,
+    bobOffset: y * 0.01 + colCenter * 0.5,
+  });
+}
+
+const MAX_BLOCK_COLS = 3.0;
+
 /**
- * Builds any of the 20 escalating, multi-tiered vertical "Unfair / Troll" levels
- * for Rage Elrik Rage (1–10: surface, 11–20: underground auto-scroll).
+ * Splits any wide horizontal wall span into compact modular spike blocks
+ * (each <= MAX_BLOCK_COLS wide, 1 row tall) so no monolith slab dominates the shaft.
  */
-export function buildLevel(rawIndex = 0): LevelData {
+function addSegmentedRow(fb: FreefallBuilder, startCol: number, totalCols: number, y: number) {
+  let rem = Math.max(0, totalCols);
+  let col = startCol;
+  while (rem > 0.05) {
+    const segW = rem > MAX_BLOCK_COLS + 0.6 ? MAX_BLOCK_COLS : Math.min(MAX_BLOCK_COLS, rem);
+    addSpikeBlock(fb, col, y, segW, 1);
+    col += segW;
+    rem -= segW;
+  }
+}
+
+/** Horizontal barrier spanning the shaft with one clear passable gap. */
+function ffBarrier(fb: FreefallBuilder, gapStartCol: number, gapCols: number, spacingAfter = 250) {
+  const y = fb.y;
+  const safeGap = Math.max(3.8, gapCols);
+  const clampedStart = Math.max(0, Math.min(FF_COLS - safeGap, gapStartCol));
+  if (clampedStart > 0.1) {
+    addSegmentedRow(fb, 0, clampedStart, y);
+  }
+  const rightStart = clampedStart + safeGap;
+  if (rightStart < FF_COLS - 0.1) {
+    addSegmentedRow(fb, rightStart, FF_COLS - rightStart, y);
+  }
+  // Sightline coin ribbon right down the gap center
+  addFfCoin(fb, clampedStart + safeGap / 2, y + TILE_SIZE / 2);
+  addFfCoin(fb, clampedStart + safeGap / 2, y + TILE_SIZE + spacingAfter * 0.45);
+  fb.y += TILE_SIZE + spacingAfter;
+}
+
+/** Alternating side-to-side slalom ledges with generous lanes and modular blocks. */
+function ffSlalom(fb: FreefallBuilder, count: number, gapCols: number, stepY = 240) {
+  const safeGap = Math.max(4.4, gapCols);
+  const blockTotal = Math.min(7.5, Math.max(4.5, FF_COLS - safeGap - 3.0));
+  for (let i = 0; i < count; i++) {
+    const leftSide = i % 2 === 0;
+    const col = leftSide ? 0 : FF_COLS - blockTotal;
+    addSegmentedRow(fb, col, blockTotal, fb.y);
+    const safeCol = leftSide ? blockTotal + (FF_COLS - blockTotal) * 0.5 : col * 0.5;
+    addFfCoin(fb, safeCol, fb.y + TILE_SIZE / 2);
+    fb.y += TILE_SIZE + stepY;
+  }
+}
+
+/** Single compact armored spike block sweeping smoothly horizontally across the shaft. */
+function ffSweeper(fb: FreefallBuilder, blockCols: number, speed: number, phase = 0, spacingAfter = 260) {
+  const wCols = Math.min(MAX_BLOCK_COLS, Math.max(1.8, blockCols));
+  const maxTravelCols = Math.max(2, FF_COLS - wCols - 2.4);
+  const centerCol = (FF_COLS - wCols) / 2;
+  addSpikeBlock(fb, centerCol, fb.y, wCols, 1, {
+    moveAmpX: (maxTravelCols * TILE_SIZE) / 2,
+    moveSpeed: speed,
+    movePhase: phase,
+  });
+  addFfCoin(fb, 1.5, fb.y + TILE_SIZE + spacingAfter * 0.4);
+  addFfCoin(fb, FF_COLS - 1.5, fb.y + TILE_SIZE + spacingAfter * 0.4);
+  fb.y += TILE_SIZE + spacingAfter;
+}
+
+/** Symmetric closing/opening pinch gates guaranteed to leave >= 3.6 cols open even at peak pinch. */
+function ffPinchGate(fb: FreefallBuilder, blockCols: number, ampCols: number, speed: number, phase = 0, spacingAfter = 270) {
+  const y = fb.y;
+  const wCols = Math.min(2.8, Math.max(2.0, blockCols));
+  const minCenterGap = 3.8;
+  // Base resting position starts at edgePad + safeAmp, so inward peak is edgePad + 2*safeAmp per side (4*safeAmp total)
+  const edgePad = 0.8;
+  const maxAmp = Math.max(0.5, (FF_COLS - 2 * wCols - 2 * edgePad - minCenterGap) / 4);
+  const safeAmp = Math.min(ampCols, maxAmp);
+  const leftBaseCol = edgePad + safeAmp;
+  const rightBaseCol = FF_COLS - edgePad - wCols - safeAmp;
+  addSpikeBlock(fb, leftBaseCol, y, wCols, 1, {
+    moveAmpX: safeAmp * TILE_SIZE,
+    moveSpeed: speed,
+    movePhase: phase,
+  });
+  addSpikeBlock(fb, rightBaseCol, y, wCols, 1, {
+    moveAmpX: safeAmp * TILE_SIZE,
+    moveSpeed: speed,
+    movePhase: phase + Math.PI,
+  });
+  addFfCoin(fb, FF_COLS / 2, y + TILE_SIZE / 2);
+  fb.y += TILE_SIZE + spacingAfter;
+}
+
+/** Winding vertical chute corridor with compact modular blocks and strictly reachable shifts. */
+function ffTunnel(fb: FreefallBuilder, segments: number, corridorCols: number, stepY = 185, startCol = 5) {
+  const safeCorridor = Math.max(4.6, corridorCols);
+  const safeStepY = Math.max(176, stepY);
+  let col = Math.max(1, Math.min(FF_COLS - safeCorridor - 1, startCol));
+  for (let i = 0; i < segments; i++) {
+    if (col > 0.1) {
+      addSegmentedRow(fb, 0, col, fb.y);
+    }
+    const rightStart = col + safeCorridor;
+    if (rightStart < FF_COLS - 0.1) {
+      addSegmentedRow(fb, rightStart, FF_COLS - rightStart, fb.y);
+    }
+    addFfCoin(fb, col + safeCorridor / 2, fb.y + TILE_SIZE * 0.5);
+    addFfCoin(fb, col + safeCorridor / 2, fb.y + safeStepY * 0.6);
+    fb.y += safeStepY;
+    // Strict gentle shift (max 1.5 cols per row) so full-speed free-fall always clears effortlessly
+    const shift = i % 2 === 0 ? 1.5 : -1.5;
+    col = Math.max(1.2, Math.min(FF_COLS - safeCorridor - 1.2, col + shift));
+  }
+  fb.y += 170;
+}
+
+/** Signature Rage Elrik troll surprise block that darts sideways with generous opposite lane. */
+function ffTrollSlide(fb: FreefallBuilder, fromLeft: boolean, blockCols = 3.0, shiftCols = 2.4, spacingAfter = 250) {
+  const wCols = Math.min(MAX_BLOCK_COLS, Math.max(2.0, blockCols));
+  const safeShift = Math.min(2.6, Math.max(1.4, shiftCols));
+  const startCol = fromLeft ? 0.6 : FF_COLS - wCols - 0.6;
+  const shiftPx = (fromLeft ? 1 : -1) * safeShift * TILE_SIZE;
+  addSpikeBlock(fb, startCol, fb.y, wCols, 1, {
+    trollTriggerDist: 330,
+    trollShiftX: shiftPx,
+  });
+  const safeSide = fromLeft ? FF_COLS - 2.6 : 2.6;
+  addFfCoin(fb, safeSide, fb.y + TILE_SIZE * 0.6);
+  fb.y += TILE_SIZE + spacingAfter;
+}
+
+/** Mid-shaft asteroid-style scattered field with compact blocks and guaranteed wide clear lane. */
+function ffClusterField(fb: FreefallBuilder, rows: number, stepY: number, laneStart: number, tier: number) {
+  let safeLane = laneStart;
+  const safeStepY = Math.max(205, stepY);
+  for (let r = 0; r < rows; r++) {
+    const gap = Math.max(4.0, 4.9 - tier * 0.09);
+    const colsUsed: [number, number][] = [[safeLane, safeLane + gap]];
+    const placed = tier >= 5 ? 3 : 2;
+    for (let k = 0; k < placed; k++) {
+      const candW = k === 0 ? 2 : 1 + ((r + k + tier) % 2);
+      const candCol = (r * 5 + k * 4 + tier * 2) % (FF_COLS - candW);
+      const overlapsLane = colsUsed.some(([a, b]) => candCol < b + 0.35 && candCol + candW > a - 0.35);
+      if (!overlapsLane) {
+        addSpikeBlock(fb, candCol, fb.y, candW, 1);
+      }
+    }
+    addFfCoin(fb, safeLane + gap / 2, fb.y + TILE_SIZE / 2);
+    fb.y += safeStepY;
+    // Gently shift guaranteed clear lane by at most 2.0 cols per row
+    const dir = (r + tier) % 2 === 0 ? 2.0 : -2.0;
+    safeLane = Math.max(0.8, Math.min(FF_COLS - gap - 0.8, safeLane + dir));
+  }
+  fb.y += 150;
+}
+
+/** Safe breather pocket with optional -1 death mercy star. */
+function ffCheckpointPocket(fb: FreefallBuilder, withMercy = true) {
+  fb.y += 220;
+  fb.checkpointY = fb.y;
+  fb.signs.push({ x: FREEFALL_SHAFT_WIDTH / 2, y: fb.y, text: 'Checkpoint !' });
+  if (withMercy) {
+    addFfCoin(fb, FF_COLS / 2, fb.y + 70, 'mercy', '-1');
+  }
+  fb.y += 380;
+}
+
+function buildFreefallLevel(meta: LevelMeta): LevelData {
+  const tier = meta.index - 20; // 0..9 across levels 21..30
+  const fb = createFreefallBuilder();
+
+  const spawnX = (FREEFALL_SHAFT_WIDTH - PLAYER_HITBOX_W) / 2;
+  const spawnY = 110;
+
+  // Generous clear sky launch chute (survives >= 2.5s+ without any input!)
+  fb.signs.push({ x: FREEFALL_SHAFT_WIDTH / 2, y: 240, text: '← → Esquive · Espace Frein' });
+  addFfCoin(fb, FF_COLS / 2, 460);
+  addFfCoin(fb, FF_COLS / 2, 580);
+  addFfCoin(fb, FF_COLS / 2, 700);
+  fb.y = 820;
+
+  // First framing opening is guaranteed WIDE RIGHT DOWN THE CENTER so zero-input stays safe >3s!
+  ffBarrier(fb, 4.5, 6, 260);
+
+  const gapTight = Math.max(4.0, 5.2 - tier * 0.13);
+  const baseStep = Math.max(225, 275 - tier * 5);
+
+  // First half gauntlet tailored per World 3 level
+  switch (tier) {
+    case 0: // 21. Plongeon céleste
+      ffSlalom(fb, 3, 5.4, 265);
+      ffBarrier(fb, 2, 5.2, 265);
+      ffSweeper(fb, 2.5, 1.5, 0, 270);
+      ffClusterField(fb, 4, 240, 6, 0);
+      break;
+    case 1: // 22. Slalom des nuages
+      ffSlalom(fb, 4, 5.0, 255);
+      ffBarrier(fb, 8.5, 4.8, 255);
+      ffBarrier(fb, 4.5, 5.0, 255);
+      ffBarrier(fb, 1.5, 4.8, 255);
+      ffSweeper(fb, 2.5, 1.8, 1, 260);
+      ffClusterField(fb, 4, 235, 3, 1);
+      break;
+    case 2: // 23. Tempête d'acier
+      ffSweeper(fb, 2.5, 2.0, 0, 255);
+      ffPinchGate(fb, 2.5, 1.4, 1.7, 0, 265);
+      ffSlalom(fb, 4, 4.8, 250);
+      ffTrollSlide(fb, true, 2.8, 2.2, 255);
+      ffClusterField(fb, 4, 230, 8, 2);
+      break;
+    case 3: // 24. Pinces de foudre
+      ffPinchGate(fb, 2.6, 1.6, 1.9, 0, 255);
+      ffPinchGate(fb, 2.6, 1.7, 2.1, 1.2, 255);
+      ffBarrier(fb, 5.5, 4.6, 245);
+      ffTrollSlide(fb, false, 2.8, 2.3, 250);
+      ffSweeper(fb, 3.0, 2.1, 0.5, 255);
+      ffClusterField(fb, 5, 225, 4, 3);
+      break;
+    case 4: // 25. Aube écarlate
+      ffTunnel(fb, 5, 5.4, 195, 4);
+      ffSweeper(fb, 2.8, 2.2, 0, 245);
+      ffTrollSlide(fb, true, 3.0, 2.4, 250);
+      ffBarrier(fb, 9.0, 4.5, 245);
+      ffBarrier(fb, 5.0, 4.6, 245);
+      ffBarrier(fb, 1.5, 4.5, 245);
+      break;
+    case 5: // 26. Tunnel de pics
+      ffTunnel(fb, 6, 5.2, 190, 5);
+      ffPinchGate(fb, 2.6, 1.7, 2.1, 0, 250);
+      ffSlalom(fb, 4, 4.6, 240);
+      ffClusterField(fb, 5, 220, 5, 5);
+      break;
+    case 6: // 27. Pluie de cendres
+      ffClusterField(fb, 6, 215, 6, 6);
+      ffTrollSlide(fb, true, 3.0, 2.4, 240);
+      ffTrollSlide(fb, false, 3.0, 2.4, 240);
+      ffSweeper(fb, 3.0, 2.5, 0.3, 240);
+      ffPinchGate(fb, 2.8, 1.6, 2.2, 0.8, 245);
+      break;
+    case 7: // 28. Gorge volcanique
+      ffTunnel(fb, 6, 4.9, 185, 3);
+      ffSlalom(fb, 4, 4.5, 235);
+      ffPinchGate(fb, 2.8, 1.7, 2.4, 0, 240);
+      ffSweeper(fb, 3.0, 2.6, 1.5, 240);
+      ffTrollSlide(fb, true, 3.0, 2.5, 235);
+      break;
+    case 8: // 29. Gouffre d'Elrik
+      ffBarrier(fb, 1.5, 4.2, 235);
+      ffBarrier(fb, 5.4, 4.2, 235);
+      ffBarrier(fb, 9.3, 4.2, 235);
+      ffSweeper(fb, 3.0, 2.7, 0, 235);
+      ffPinchGate(fb, 2.8, 1.8, 2.5, 0.5, 235);
+      ffTunnel(fb, 5, 4.8, 182, 5);
+      ffClusterField(fb, 6, 212, 7, 8);
+      break;
+    case 9: // 30. Chute ultime
+    default:
+      ffTunnel(fb, 5, 4.6, 180, 5);
+      ffTrollSlide(fb, true, 3.0, 2.5, 235);
+      ffTrollSlide(fb, false, 3.0, 2.5, 235);
+      ffPinchGate(fb, 2.8, 1.8, 2.6, 0, 235);
+      ffSweeper(fb, 3.0, 2.8, 0.9, 235);
+      ffClusterField(fb, 6, 210, 4, 9);
+      break;
+  }
+
+  // Safe breathing checkpoint halfway down the shaft
+  ffCheckpointPocket(fb, tier !== 5 && tier !== 8);
+
+  // Second half escalating finale toward the cushions & goal flag (always smooth Left → Center → Right!)
+  ffSlalom(fb, 3 + Math.floor(tier / 4), Math.max(4.4, gapTight), baseStep);
+  ffPinchGate(fb, 2.6, 1.4 + tier * 0.04, 1.8 + tier * 0.1, 0.4, baseStep);
+  ffTrollSlide(fb, tier % 2 === 0, 2.8 + (tier >= 5 ? 0.2 : 0), 2.1 + tier * 0.05, baseStep - 10);
+  ffSweeper(fb, 2.6 + (tier >= 4 ? 0.4 : 0), 1.9 + tier * 0.1, 1.1, baseStep);
+  ffClusterField(fb, 4 + Math.floor(tier / 3), Math.max(208, 230 - tier * 2.5), 5, tier);
+  ffBarrier(fb, 2.0, gapTight, baseStep);
+  ffBarrier(fb, (FF_COLS - gapTight) / 2, gapTight, baseStep);
+  ffBarrier(fb, FF_COLS - gapTight - 2.0, gapTight, baseStep);
+  ffTrollSlide(fb, tier % 2 === 1, 2.8, 2.2, 230);
+
+  // Final wide triumph drop runway onto cushioned grass floor!
+  fb.y += 300;
+  const goalY = fb.y;
+  const tiles: Tile[] = [];
+  let tileId = 9000;
+  for (let c = 0; c < FF_COLS; c++) {
+    tiles.push({
+      id: tileId++,
+      x: c * TILE_SIZE,
+      y: goalY,
+      w: TILE_SIZE,
+      h: TILE_SIZE,
+      kind: 'grass',
+      revealed: true,
+      solid: true,
+      hitBump: 0,
+      crumbleState: 'idle',
+      crumbleTimer: 0,
+      vy: 0,
+      origY: goalY,
+      hasGrassTop: true,
+    });
+    for (let r = 1; r <= 3; r++) {
+      tiles.push({
+        id: tileId++,
+        x: c * TILE_SIZE,
+        y: goalY + r * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
+        kind: 'dirt',
+        revealed: true,
+        solid: true,
+        hitBump: 0,
+        crumbleState: 'idle',
+        crumbleTimer: 0,
+        vy: 0,
+        origY: goalY + r * TILE_SIZE,
+      });
+    }
+  }
+
+  return {
+    index: meta.index,
+    name: meta.name,
+    difficulty: meta.difficulty,
+    theme: meta.theme,
+    underground: false,
+    scrollSpeed: 0,
+    freefall: true,
+    fallSpeed: meta.fallSpeed ?? 260,
+    shaftWidth: FREEFALL_SHAFT_WIDTH,
+    width: FREEFALL_SHAFT_WIDTH,
+    height: goalY + TILE_SIZE * 4,
+    spawnX,
+    spawnY,
+    tiles,
+    spikes: [],
+    spikeBlocks: fb.spikeBlocks,
+    fallingBlocks: [],
+    platforms: [],
+    coins: fb.coins,
+    signs: fb.signs,
+    checkpoint: {
+      x: FREEFALL_SHAFT_WIDTH / 2,
+      y: fb.checkpointY,
+      activated: false,
+    },
+    goal: {
+      x: FREEFALL_SHAFT_WIDTH / 2,
+      y: goalY,
+      poleHeight: TILE_SIZE * 4.4,
+      reached: false,
+      wavePhase: 0,
+    },
+  };
+}
+
+/**
+ * Pure deterministic trap thinning for lower difficulty modes.
+ * 'max' leaves 100% of traps and speeds untouched (original challenge).
+ */
+export function applyDifficulty(level: LevelData, difficulty: Difficulty): LevelData {
+  if (difficulty === 'max') return level;
+
+  if (level.freefall) {
+    const fallSpeed = getEffectiveSpeed(level.fallSpeed, difficulty, 'fall');
+    const keepBlocks: SpikeBlock[] = [];
+    // Group blocks by approximate vertical row so thinning opens real extra breathing room
+    const rowCounts = new Map<number, number>();
+    for (const sb of level.spikeBlocks) {
+      const rowKey = Math.round(sb.origY / 24);
+      rowCounts.set(rowKey, (rowCounts.get(rowKey) ?? 0) + 1);
+    }
+
+    let soloIndex = 0;
+    const rowSeen = new Map<number, number>();
+    for (const sb of level.spikeBlocks) {
+      const rowKey = Math.round(sb.origY / 24);
+      const count = rowCounts.get(rowKey) ?? 1;
+      const posInRow = rowSeen.get(rowKey) ?? 0;
+      rowSeen.set(rowKey, posInRow + 1);
+
+      let drop = false;
+      if (count >= 2) {
+        if (difficulty === 'easy') {
+          // Drop ~45% of blocks across multi-block rows so barriers open into wide friendly lanes
+          drop = (rowKey + posInRow) % 2 === 1;
+        } else {
+          // Normal: drop 1 in 4 blocks in multi-block rows
+          drop = (rowKey + posInRow) % 4 === 3;
+        }
+      } else {
+        if (difficulty === 'easy') {
+          drop = soloIndex % 3 === 1;
+        } else {
+          drop = soloIndex % 5 === 3;
+        }
+        soloIndex += 1;
+      }
+
+      if (drop) continue;
+
+      if (difficulty === 'easy') {
+        keepBlocks.push({
+          ...sb,
+          moveSpeed: sb.moveSpeed * 0.7,
+          trollTriggerDist: undefined,
+          trollShiftX: undefined,
+        });
+      } else {
+        keepBlocks.push({
+          ...sb,
+          moveSpeed: sb.moveSpeed * 0.85,
+          trollShiftX: sb.trollShiftX !== undefined ? sb.trollShiftX * 0.55 : undefined,
+        });
+      }
+    }
+
+    return {
+      ...level,
+      fallSpeed,
+      spikeBlocks: keepBlocks,
+    };
+  }
+
+  // Worlds 1 & 2 (Surface + Underground auto-scroll)
+  const scrollSpeed = getEffectiveSpeed(level.scrollSpeed, difficulty, 'scroll');
+
+  const spikes = level.spikes.filter((_, i) =>
+    difficulty === 'easy' ? i % 3 === 0 : i % 3 !== 1
+  );
+
+  const keptBlockIds = new Set<number>();
+  const fallingBlocks = level.fallingBlocks.filter((b, i) => {
+    const keep = difficulty === 'easy' ? i % 3 === 0 : i % 3 !== 1;
+    if (keep) keptBlockIds.add(b.id);
+    return keep;
+  });
+
+  // Avoid dangling trap coins whose falling block was removed
+  const linkedCoinIds = new Set<number>();
+  for (const b of fallingBlocks) {
+    if (b.requireCoinId !== undefined) {
+      linkedCoinIds.add(b.requireCoinId);
+    }
+  }
+  const coins = level.coins.map((c) => {
+    if (c.kind === 'trap' && !linkedCoinIds.has(c.id)) {
+      return { ...c, kind: 'normal' as const };
+    }
+    return c;
+  });
+
+  let crumbleIdx = 0;
+  let invIdx = 0;
+  const tiles: Tile[] = [];
+  for (const t of level.tiles) {
+    if (t.kind === 'crumble') {
+      const solidify = difficulty === 'easy' ? crumbleIdx % 3 !== 0 : crumbleIdx % 3 === 1;
+      crumbleIdx += 1;
+      if (solidify) {
+        tiles.push({
+          ...t,
+          kind: t.hasGrassTop ? 'grass' : 'stone',
+        });
+        continue;
+      }
+    } else if (t.kind === 'invisible') {
+      const remove = difficulty === 'easy' ? invIdx % 3 !== 0 : invIdx % 3 === 1;
+      invIdx += 1;
+      if (remove) {
+        continue;
+      }
+    }
+    tiles.push(t);
+  }
+
+  return {
+    ...level,
+    scrollSpeed,
+    tiles,
+    spikes,
+    fallingBlocks,
+    coins,
+  };
+}
+
+/**
+ * Builds any of the 30 escalating levels for Rage Elrik Rage
+ * (1–10: surface, 11–20: underground auto-scroll, 21–30: free-fall spike blocks).
+ */
+export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelData {
   const levelIndex = Math.max(0, Math.min(LEVEL_COUNT - 1, Math.floor(rawIndex)));
   const meta = LEVEL_METAS[levelIndex];
+  if (meta.freefall) {
+    return applyDifficulty(buildFreefallLevel(meta), difficulty);
+  }
   const b = createBuilder();
 
   let goalX = 0;
@@ -1273,19 +1930,23 @@ export function buildLevel(rawIndex = 0): LevelData {
   // Keep flag pole heroically tall without ever clipping off the top of the 720px screen
   const poleHeight = Math.min(TILE_SIZE * 5.2, Math.max(TILE_SIZE * 3.4, (goalRow - 1.2) * TILE_SIZE));
 
-  return {
+  const rawLevel: LevelData = {
     index: meta.index,
     name: meta.name,
     difficulty: meta.difficulty,
     theme: meta.theme,
     underground: Boolean(meta.underground),
     scrollSpeed: meta.scrollSpeed ?? 0,
+    freefall: false,
+    fallSpeed: 0,
+    shaftWidth: 0,
     width: b.cursor * TILE_SIZE,
     height: WORLD_HEIGHT,
     spawnX: 2.2 * TILE_SIZE,
     spawnY: b.startRow * TILE_SIZE - PLAYER_HITBOX_H,
     tiles: b.tiles,
     spikes: b.spikes,
+    spikeBlocks: [],
     fallingBlocks: b.fallingBlocks,
     platforms: b.platforms,
     coins: b.coins,
@@ -1303,4 +1964,5 @@ export function buildLevel(rawIndex = 0): LevelData {
       wavePhase: 0,
     },
   };
+  return applyDifficulty(rawLevel, difficulty);
 }
