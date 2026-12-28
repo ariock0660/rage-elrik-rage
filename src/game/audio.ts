@@ -146,6 +146,10 @@ export class SoundEngine {
           this.tone('square', 659, 659, 0.08, 0.09, 0.08);
           this.tone('square', 784, 784, 0.18, 0.1, 0.16);
           break;
+        case 'springBounce':
+          this.tone('triangle', 260, 880, 0.22, 0.15);
+          this.tone('sine', 420, 1180, 0.18, 0.11, 0.04);
+          break;
         case 'death':
           // Classic sarcastic descending troll sting
           this.tone('square', 440, 415, 0.11, 0.11);

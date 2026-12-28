@@ -1,6 +1,11 @@
 import {
+  Checkpoint,
   Coin,
+  DOODLE_SHAFT_WIDTH,
   Difficulty,
+  DoodleHazard,
+  DoodlePlatform,
+  DoodlePlatformKind,
   FREEFALL_SHAFT_WIDTH,
   FallingBlock,
   GROUND_ROW,
@@ -29,25 +34,31 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
   easy: {
     id: 'easy',
     label: 'Facile',
-    shortDesc: 'Beaucoup moins de pièges',
+    shortDesc: 'Moins de pièges · 1 checkpoint',
     scrollMult: 0.78,
     fallMult: 0.76,
   },
   normal: {
     id: 'normal',
     label: 'Normal',
-    shortDesc: 'Moins de pièges',
+    shortDesc: 'Moins de pièges · 2 checkpoints',
     scrollMult: 0.89,
     fallMult: 0.88,
   },
   max: {
     id: 'max',
     label: 'Max',
-    shortDesc: 'Tous les pièges (défaut)',
+    shortDesc: 'Tous les pièges · 3 checkpoints',
     scrollMult: 1,
     fallMult: 1,
   },
 };
+
+export function getCheckpointCountForDifficulty(difficulty: Difficulty): number {
+  if (difficulty === 'max') return 3;
+  if (difficulty === 'normal') return 2;
+  return 1;
+}
 
 export const DIFFICULTY_ORDER: Difficulty[] = ['easy', 'normal', 'max'];
 
@@ -87,6 +98,8 @@ export interface LevelMeta {
   scrollSpeed?: number; // px/s forced left-wall auto-scroll
   freefall?: boolean;
   fallSpeed?: number; // px/s vertical free-fall speed (World 3)
+  doodle?: boolean; // Doodle Jump ascending notebook world (World 4)
+  doodleHeight?: number; // Total vertical climb height in px
 }
 
 const THEME_MEADOW: LevelTheme = {
@@ -199,6 +212,79 @@ const THEME_VOID_DIVE: LevelTheme = {
   hillDark: '#0f0721',
 };
 
+// World 4 Doodle Jump graph-paper notebook themes
+// (skyTop = accent ink / card badge, skyMid = paper mid, skyBot = paper bottom, hillLight = grid line, hillDark = outer desk margin)
+const THEME_NOTEBOOK: LevelTheme = {
+  skyTop: '#16a34a',
+  skyMid: '#fbf7e6',
+  skyBot: '#f5efd6',
+  hillLight: '#b6d8eb',
+  hillDark: '#e4dac0',
+};
+const THEME_BLUEPRINT: LevelTheme = {
+  skyTop: '#0284c7',
+  skyMid: '#f2f8ff',
+  skyBot: '#e5f1ff',
+  hillLight: '#b3d4f5',
+  hillDark: '#cfe1f5',
+};
+const THEME_MINT_PAD: LevelTheme = {
+  skyTop: '#0d9488',
+  skyMid: '#f0fdf7',
+  skyBot: '#dcfce7',
+  hillLight: '#a7e8cb',
+  hillDark: '#c9e8da',
+};
+const THEME_SUNSET_PAD: LevelTheme = {
+  skyTop: '#ea580c',
+  skyMid: '#fff6ec',
+  skyBot: '#ffe7d1',
+  hillLight: '#f3c6a5',
+  hillDark: '#ebd0ba',
+};
+const THEME_LAVENDER_PAD: LevelTheme = {
+  skyTop: '#7c3aed',
+  skyMid: '#f6f2ff',
+  skyBot: '#ebe3ff',
+  hillLight: '#cbbaf5',
+  hillDark: '#dcd0f5',
+};
+const THEME_GOLD_PAD: LevelTheme = {
+  skyTop: '#ca8a04',
+  skyMid: '#fefce8',
+  skyBot: '#fef3c7',
+  hillLight: '#e8d49b',
+  hillDark: '#e6d8b3',
+};
+const THEME_CORAL_PAD: LevelTheme = {
+  skyTop: '#e11d48',
+  skyMid: '#fff1f2',
+  skyBot: '#ffe4e6',
+  hillLight: '#f4b6c2',
+  hillDark: '#ebd0d6',
+};
+const THEME_CHALK_PAD: LevelTheme = {
+  skyTop: '#0ea5e9',
+  skyMid: '#1e293b',
+  skyBot: '#0f172a',
+  hillLight: '#334155',
+  hillDark: '#0b1120',
+};
+const THEME_MAGMA_PAD: LevelTheme = {
+  skyTop: '#f97316',
+  skyMid: '#2b1812',
+  skyBot: '#1c0f0a',
+  hillLight: '#5c2d1e',
+  hillDark: '#120805',
+};
+const THEME_BOSS_PAD: LevelTheme = {
+  skyTop: '#db2777',
+  skyMid: '#faf5ff',
+  skyBot: '#fce7f3',
+  hillLight: '#d8b4fe',
+  hillDark: '#e2d0f2',
+};
+
 export const LEVEL_METAS: LevelMeta[] = [
   { index: 0, name: 'Prairie piégée', difficulty: 'Moyen', theme: THEME_MEADOW },
   { index: 1, name: 'Pluie de blocs', difficulty: 'Moyen+', theme: THEME_MEADOW },
@@ -232,6 +318,17 @@ export const LEVEL_METAS: LevelMeta[] = [
   { index: 27, name: 'Gorge volcanique', difficulty: 'Sadique', theme: THEME_EMBER_DIVE, freefall: true, fallSpeed: 380 },
   { index: 28, name: 'Gouffre d’Elrik', difficulty: 'Infernal', theme: THEME_VOID_DIVE, freefall: true, fallSpeed: 395 },
   { index: 29, name: 'Chute ultime', difficulty: 'Ultime', theme: THEME_VOID_DIVE, freefall: true, fallSpeed: 415 },
+  // 10 World 4 Doodle Jump vertical ascending notebook levels!
+  { index: 30, name: 'Carnet à ressorts', difficulty: 'Moyen+', theme: THEME_NOTEBOOK, doodle: true, doodleHeight: 3200 },
+  { index: 31, name: 'Sauts en papier', difficulty: 'Difficile-', theme: THEME_BLUEPRINT, doodle: true, doodleHeight: 3600 },
+  { index: 32, name: 'Plateformes mobiles', difficulty: 'Difficile', theme: THEME_MINT_PAD, doodle: true, doodleHeight: 4000 },
+  { index: 33, name: 'Pièges en carton', difficulty: 'Difficile+', theme: THEME_SUNSET_PAD, doodle: true, doodleHeight: 4400 },
+  { index: 34, name: 'Tour du cahier', difficulty: 'Très difficile', theme: THEME_LAVENDER_PAD, doodle: true, doodleHeight: 4800 },
+  { index: 35, name: 'Éclairs de ressort', difficulty: 'Très difficile+', theme: THEME_GOLD_PAD, doodle: true, doodleHeight: 5200 },
+  { index: 36, name: 'Pics et croquis', difficulty: 'Extrême', theme: THEME_CORAL_PAD, doodle: true, doodleHeight: 5600 },
+  { index: 37, name: 'Ascension folle', difficulty: 'Sadique', theme: THEME_CHALK_PAD, doodle: true, doodleHeight: 6000 },
+  { index: 38, name: 'Cahier d’Elrik', difficulty: 'Infernal', theme: THEME_MAGMA_PAD, doodle: true, doodleHeight: 6400 },
+  { index: 39, name: 'Sommet ultime', difficulty: 'Ultime', theme: THEME_BOSS_PAD, doodle: true, doodleHeight: 6800 },
 ];
 
 export const LEVEL_COUNT = LEVEL_METAS.length;
@@ -1424,6 +1521,12 @@ function buildFreefallLevel(meta: LevelMeta): LevelData {
     }
   }
 
+  const baseCp: Checkpoint = {
+    x: FREEFALL_SHAFT_WIDTH / 2,
+    y: fb.checkpointY,
+    activated: false,
+  };
+
   return {
     index: meta.index,
     name: meta.name,
@@ -1433,6 +1536,7 @@ function buildFreefallLevel(meta: LevelMeta): LevelData {
     scrollSpeed: 0,
     freefall: true,
     fallSpeed: meta.fallSpeed ?? 260,
+    doodle: false,
     shaftWidth: FREEFALL_SHAFT_WIDTH,
     width: FREEFALL_SHAFT_WIDTH,
     height: goalY + TILE_SIZE * 4,
@@ -1441,15 +1545,14 @@ function buildFreefallLevel(meta: LevelMeta): LevelData {
     tiles,
     spikes: [],
     spikeBlocks: fb.spikeBlocks,
+    doodlePlatforms: [],
+    doodleHazards: [],
     fallingBlocks: [],
     platforms: [],
     coins: fb.coins,
     signs: fb.signs,
-    checkpoint: {
-      x: FREEFALL_SHAFT_WIDTH / 2,
-      y: fb.checkpointY,
-      activated: false,
-    },
+    checkpoint: baseCp,
+    checkpoints: [baseCp],
     goal: {
       x: FREEFALL_SHAFT_WIDTH / 2,
       y: goalY,
@@ -1460,12 +1563,488 @@ function buildFreefallLevel(meta: LevelMeta): LevelData {
   };
 }
 
+// ── World 4: Doodle Jump Ascending Notebook Generator (Levels 31–40) ────────
+
+/** Simple deterministic PRNG so every Doodle Jump level is 100% reproducible. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildDoodleLevel(meta: LevelMeta): LevelData {
+  const tier = meta.index - 30; // 0..9 across levels 31..40
+  const rng = mulberry32(31001 + tier * 7919);
+  const shaftW = DOODLE_SHAFT_WIDTH;
+  const climbH = meta.doodleHeight ?? 3600 + tier * 380;
+  const startFloorY = climbH; // Bottom floor (higher Y = lower altitude!)
+  const goalY = 260; // Top summit terrace Y
+  const totalHeight = startFloorY + 180;
+
+  const platforms: DoodlePlatform[] = [];
+  const hazards: DoodleHazard[] = [];
+  const coins: Coin[] = [];
+  const signs: { x: number; y: number; text: string }[] = [];
+  let uid = 1;
+
+  const makePad = (
+    x: number,
+    y: number,
+    w: number,
+    kind: DoodlePlatformKind,
+    moveAmpX = 0,
+    moveSpeed = 0,
+    movePhase = 0
+  ): DoodlePlatform => ({
+    id: uid++,
+    x,
+    y,
+    w,
+    h: 18,
+    origX: x,
+    origY: y,
+    kind,
+    moveAmpX,
+    moveSpeed,
+    movePhase,
+    broken: false,
+    breakTimer: 0,
+    fallVy: 0,
+    vanished: false,
+    springAnim: 0,
+  });
+
+  // Solid full-width starting floor so standing still bounces safely forever!
+  platforms.push(makePad(0, startFloorY, shaftW, 'normal'));
+  signs.push({ x: shaftW / 2, y: startFloorY - 2, text: '← → Bouge · Saut auto !' });
+
+  // Reserve 3 guaranteed checkpoint elevations (1st ~28%, 2nd ~52%, 3rd ~76%)
+  // Lower Y = higher up! Progress goes startFloorY -> goalY.
+  const spanY = startFloorY - goalY;
+  const cpTargets = [
+    startFloorY - spanY * 0.28,
+    startFloorY - spanY * 0.53,
+    startFloorY - spanY * 0.77,
+  ];
+  const cpPlaced: Checkpoint[] = [];
+  let nextCpIdx = 0;
+
+  const padBaseW = Math.max(78, 102 - tier * 2.2);
+  let curY = startFloorY - 92;
+  let lastCenterX = shaftW / 2;
+  let stepCount = 0;
+
+  // Guaranteed passable spine climbing strictly upward (every step dy <= 116px < 156px max jump!)
+  let lastPlacedY = startFloorY;
+  while (curY > goalY + 85) {
+    // Place dedicated wide safe checkpoint terrace when crossing each target elevation
+    if (nextCpIdx < cpTargets.length && curY <= cpTargets[nextCpIdx]) {
+      const cpY = Math.round(curY);
+      const cpW = 240;
+      const cpX = (shaftW - cpW) / 2;
+      platforms.push(makePad(cpX, cpY, cpW, 'normal'));
+      lastPlacedY = cpY;
+      cpPlaced.push({ x: shaftW / 2, y: cpY, activated: false });
+      coins.push({
+        id: uid++,
+        x: shaftW / 2,
+        y: cpY - 42,
+        r: 16,
+        kind: nextCpIdx === 1 ? 'mercy' : 'normal',
+        collected: false,
+        label: nextCpIdx === 1 ? '-1' : undefined,
+        bobOffset: cpY * 0.01,
+      });
+      signs.push({ x: shaftW / 2, y: cpY - 2, text: `Palier ${nextCpIdx + 1}` });
+      lastCenterX = shaftW / 2;
+      nextCpIdx++;
+      curY -= 94;
+      stepCount++;
+      continue;
+    }
+
+    // Pick spine platform type (NEVER 'breakable' or 'spike' so the golden path is 100% beatable!)
+    const roll = rng();
+    let kind: DoodlePlatformKind = 'normal';
+    if (stepCount <= 2) {
+      kind = 'normal';
+    } else if (roll < 0.09 + (tier >= 5 ? 0.02 : 0)) {
+      kind = 'spring';
+    } else if (roll < 0.14) {
+      kind = 'trampoline';
+    } else if (roll < 0.16 + tier * 0.032) {
+      kind = 'moving';
+    } else if (tier >= 2 && roll < 0.18 + tier * 0.045) {
+      kind = 'vanish';
+    }
+
+    const w = kind === 'spring' || kind === 'trampoline' ? Math.max(84, padBaseW + 6) : padBaseW;
+    // Place horizontally reachable (max delta ~210px, wrapping also helps!)
+    const shift = (rng() * 2 - 1) * Math.min(200, 120 + tier * 10);
+    let centerX = lastCenterX + shift;
+    if (centerX < w / 2 + 18) centerX = w / 2 + 18 + rng() * 90;
+    if (centerX > shaftW - w / 2 - 18) centerX = shaftW - w / 2 - 18 - rng() * 90;
+    const px = Math.round(centerX - w / 2);
+
+    const moveAmpX =
+      kind === 'moving'
+        ? Math.min(
+            Math.max(45, 70 + tier * 8),
+            Math.max(30, Math.min(px - 10, shaftW - px - w - 10))
+          )
+        : 0;
+    const moveSpeed = kind === 'moving' ? 1.5 + tier * 0.18 + rng() * 0.45 : 0;
+
+    const py = Math.round(curY);
+    platforms.push(makePad(px, py, Math.round(w), kind, moveAmpX, moveSpeed, rng() * Math.PI * 2));
+    lastPlacedY = py;
+
+    // Cheerful coin arc above normal/spring pads
+    if (kind === 'spring' || kind === 'trampoline') {
+      coins.push({
+        id: uid++,
+        x: px + w / 2,
+        y: curY - 78,
+        r: 13,
+        kind: 'normal',
+        collected: false,
+        bobOffset: curY * 0.02,
+      });
+    } else if (rng() < 0.32) {
+      coins.push({
+        id: uid++,
+        x: px + w / 2,
+        y: curY - 40,
+        r: 13,
+        kind: 'normal',
+        collected: false,
+        bobOffset: curY * 0.02,
+      });
+    }
+
+    // Offset decoy / troll pads on the opposite side of the shaft (always leaves golden path open!)
+    const farLeft = centerX > shaftW / 2;
+    const decoyW = Math.round(Math.max(72, padBaseW - 8));
+    const decoyX = farLeft
+      ? Math.round(24 + rng() * Math.max(20, shaftW * 0.32 - decoyW))
+      : Math.round(shaftW * 0.62 + rng() * Math.max(20, shaftW * 0.36 - decoyW));
+    const decoyY = Math.round(curY + (rng() * 34 - 17));
+    const clearOfSpine = Math.abs(decoyX + decoyW / 2 - centerX) >= w / 2 + decoyW / 2 + 24;
+
+    if (clearOfSpine && stepCount >= 2) {
+      const decoyRoll = rng();
+      if (decoyRoll < 0.28 + tier * 0.025) {
+        platforms.push(makePad(decoyX, decoyY, decoyW, 'breakable'));
+      } else if (tier >= 1 && decoyRoll < 0.42 + tier * 0.032) {
+        platforms.push(makePad(decoyX, decoyY, decoyW, 'spike'));
+      } else if (rng() < 0.28) {
+        platforms.push(makePad(decoyX, decoyY, decoyW, 'normal'));
+      }
+    }
+
+    // Occasional hovering doodle spike-mine hazards (kept strictly clear of checkpoint pockets!)
+    const nearCp = cpTargets.some((ty) => Math.abs(curY - ty) < 150);
+    if (
+      !nearCp &&
+      stepCount >= 4 &&
+      stepCount % Math.max(4, 9 - Math.floor(tier / 2)) === 0 &&
+      tier >= 1
+    ) {
+      const hx = farLeft ? 95 + rng() * 90 : shaftW - 185 + rng() * 90;
+      const hy = curY - 46;
+      hazards.push({
+        id: uid++,
+        x: hx,
+        y: hy,
+        origX: hx,
+        origY: hy,
+        r: 18,
+        moveAmpX: tier >= 4 ? 38 + tier * 3 : 0,
+        moveSpeed: tier >= 4 ? 1.4 + tier * 0.14 : 0,
+        movePhase: rng() * Math.PI * 2,
+      });
+    }
+
+    // Keep vertical step STRICTLY within safe single auto-bounce height (~156px apex)
+    const maxStep = Math.min(116, 94 + tier * 2.2);
+    const minStep = Math.min(82, 70 + tier * 1.2);
+    const dy = minStep + rng() * (maxStep - minStep);
+    curY -= dy;
+    lastCenterX = centerX;
+    stepCount++;
+  }
+
+  // Ensure final climb onto the summit terrace never exceeds 112px
+  if (lastPlacedY - goalY > 112) {
+    const midY = Math.round((lastPlacedY + goalY) / 2);
+    const midW = Math.max(96, padBaseW);
+    platforms.push(makePad(Math.round((shaftW - midW) / 2), midY, Math.round(midW), 'normal'));
+  }
+
+  // Final wide triumph summit terrace spanning the whole shaft width!
+  platforms.push(makePad(0, goalY, shaftW, 'normal'));
+
+  // Guarantee exactly 3 ordered checkpoints (bottom-to-top: ascending progress!)
+  while (cpPlaced.length < 3) {
+    const idx = cpPlaced.length;
+    const fallbackY = cpTargets[idx] ?? startFloorY - spanY * (0.28 + idx * 0.24);
+    platforms.push(makePad((shaftW - 240) / 2, Math.round(fallbackY), 240, 'normal'));
+    cpPlaced.push({ x: shaftW / 2, y: Math.round(fallbackY), activated: false });
+  }
+  // Sort ascending by altitude (largest Y first = earliest checkpoint climbed to!)
+  cpPlaced.sort((a, b) => b.y - a.y);
+
+  const spawnX = (shaftW - PLAYER_HITBOX_W) / 2;
+  const spawnY = startFloorY - PLAYER_HITBOX_H - 6;
+
+  return {
+    index: meta.index,
+    name: meta.name,
+    difficulty: meta.difficulty,
+    theme: meta.theme,
+    underground: false,
+    scrollSpeed: 0,
+    freefall: false,
+    fallSpeed: 0,
+    doodle: true,
+    shaftWidth: shaftW,
+    width: shaftW,
+    height: totalHeight,
+    spawnX,
+    spawnY,
+    tiles: [],
+    spikes: [],
+    spikeBlocks: [],
+    doodlePlatforms: platforms,
+    doodleHazards: hazards,
+    fallingBlocks: [],
+    platforms: [],
+    coins,
+    signs,
+    checkpoint: cpPlaced[1] ?? cpPlaced[0],
+    checkpoints: cpPlaced,
+    goal: {
+      x: shaftW / 2,
+      y: goalY,
+      poleHeight: 150,
+      reached: false,
+      wavePhase: 0,
+    },
+  };
+}
+
+// ── Difficulty-based Checkpoint Builders (easy: 1, normal: 2, max: 3) ──────
+
+function findSafeHorizontalCheckpoint(
+  level: LevelData,
+  targetX: number,
+  avoidXs: number[]
+): { cp: Checkpoint; tileRow: number } | null {
+  const solidSurfaceTiles = level.tiles.filter(
+    (t) =>
+      (t.kind === 'grass' || t.kind === 'stone' || t.kind === 'brick') &&
+      t.solid &&
+      t.y >= 5 * TILE_SIZE &&
+      t.y <= 14 * TILE_SIZE
+  );
+  if (solidSurfaceTiles.length === 0) return null;
+
+  // Prefer tiles that have open air directly above them (not buried underground dirt/walls)
+  const openTiles = solidSurfaceTiles.filter((t) => {
+    const cx = t.x + t.w / 2;
+    if (cx < level.spawnX + TILE_SIZE * 8 || cx > level.goal.x - TILE_SIZE * 8) return false;
+    if (avoidXs.some((ax) => Math.abs(cx - ax) < TILE_SIZE * 8)) return false;
+    const blockedAbove = level.tiles.some(
+      (u) =>
+        u.solid &&
+        u.id !== t.id &&
+        u.x < cx &&
+        u.x + u.w > cx &&
+        u.y < t.y &&
+        u.y + u.h > t.y - PLAYER_HITBOX_H - 18
+    );
+    return !blockedAbove;
+  });
+
+  const pool = openTiles.length > 0 ? openTiles : solidSurfaceTiles;
+  let best: Tile | null = null;
+  let bestDist = Infinity;
+  for (const t of pool) {
+    const cx = t.x + t.w / 2;
+    const d = Math.abs(cx - targetX);
+    if (d < bestDist) {
+      bestDist = d;
+      best = t;
+    }
+  }
+  if (!best) return null;
+  return {
+    cp: { x: best.x + best.w / 2, y: best.y, activated: false },
+    tileRow: best.y,
+  };
+}
+
+function findSafeFreefallCheckpointY(level: LevelData, targetY: number): number {
+  // Scan vertically around targetY for a clear safe band with zero spike blocks near spawn
+  const minY = level.spawnY + 420;
+  const maxY = level.goal.y - 420;
+  const clamped = Math.max(minY, Math.min(maxY, targetY));
+
+  const isSafe = (y: number) =>
+    !level.spikeBlocks.some(
+      (sb) => sb.origY + sb.h > y - 95 && sb.origY < y + 125
+    );
+
+  if (isSafe(clamped)) return Math.round(clamped);
+
+  for (let delta = 24; delta <= 600; delta += 24) {
+    const down = clamped + delta;
+    if (down <= maxY && isSafe(down)) return Math.round(down);
+    const up = clamped - delta;
+    if (up >= minY && isSafe(up)) return Math.round(up);
+  }
+  return Math.round(clamped);
+}
+
+function applyCheckpointsForDifficulty(level: LevelData, difficulty: Difficulty): LevelData {
+  const desiredCount = getCheckpointCountForDifficulty(difficulty);
+
+  if (level.doodle) {
+    const all = [...level.checkpoints].sort((a, b) => b.y - a.y); // Bottom -> top
+    const chosen =
+      desiredCount >= 3
+        ? all.slice(0, 3)
+        : desiredCount === 2
+        ? [all[0], all[2] ?? all[1]].filter(Boolean)
+        : [all[1] ?? all[0]].filter(Boolean);
+    chosen.sort((a, b) => b.y - a.y);
+    return {
+      ...level,
+      checkpoint: chosen[0] ?? level.checkpoint,
+      checkpoints: chosen.map((c) => ({ ...c, activated: false })),
+    };
+  }
+
+  if (level.freefall) {
+    const mid = { ...level.checkpoint, activated: false };
+    if (desiredCount === 1) {
+      return { ...level, checkpoint: mid, checkpoints: [mid] };
+    }
+    const span = level.goal.y - level.spawnY;
+    const list: Checkpoint[] = [mid];
+    if (desiredCount >= 2) {
+      const lateY = findSafeFreefallCheckpointY(level, level.spawnY + span * 0.76);
+      list.push({ x: level.shaftWidth / 2, y: lateY, activated: false });
+    }
+    if (desiredCount >= 3) {
+      const earlyY = findSafeFreefallCheckpointY(level, level.spawnY + span * 0.27);
+      list.push({ x: level.shaftWidth / 2, y: earlyY, activated: false });
+    }
+    list.sort((a, b) => a.y - b.y);
+    return {
+      ...level,
+      checkpoint: list[Math.floor(list.length / 2)],
+      checkpoints: list,
+    };
+  }
+
+  // Worlds 1 & 2 (Surface & Underground horizontal levels)
+  const mid = { ...level.checkpoint, activated: false };
+  if (desiredCount === 1) {
+    return { ...level, checkpoint: mid, checkpoints: [mid] };
+  }
+
+  const spanX = level.goal.x - level.spawnX;
+  const list: Checkpoint[] = [mid];
+  const avoidXs: number[] = [mid.x];
+  const extraTargets =
+    desiredCount >= 3
+      ? [level.spawnX + spanX * 0.26, level.spawnX + spanX * 0.76]
+      : [level.spawnX + spanX * 0.75];
+
+  const addedXs: number[] = [];
+  for (const tx of extraTargets) {
+    const found = findSafeHorizontalCheckpoint(level, tx, avoidXs);
+    if (found) {
+      list.push(found.cp);
+      avoidXs.push(found.cp.x);
+      addedXs.push(found.cp.x);
+    }
+  }
+
+  // Guarantee zero spikes or falling blocks sit directly on newly added checkpoint spawn zones
+  const spikes =
+    addedXs.length > 0
+      ? level.spikes.filter(
+          (s) => !addedXs.some((ax) => Math.abs(s.x + s.w / 2 - ax) < TILE_SIZE * 1.35)
+        )
+      : level.spikes;
+  const fallingBlocks =
+    addedXs.length > 0
+      ? level.fallingBlocks.filter(
+          (fb) => !addedXs.some((ax) => Math.abs(fb.x + fb.w / 2 - ax) < TILE_SIZE * 1.3)
+        )
+      : level.fallingBlocks;
+
+  list.sort((a, b) => a.x - b.x);
+  return {
+    ...level,
+    spikes,
+    fallingBlocks,
+    checkpoint: list[Math.floor(list.length / 2)],
+    checkpoints: list,
+  };
+}
+
 /**
  * Pure deterministic trap thinning for lower difficulty modes.
- * 'max' leaves 100% of traps and speeds untouched (original challenge).
+ * 'max' leaves 100% of traps and speeds untouched (original challenge),
+ * while scaling checkpoint counts: easy = 1, normal = 2, max = 3.
  */
 export function applyDifficulty(level: LevelData, difficulty: Difficulty): LevelData {
-  if (difficulty === 'max') return level;
+  if (difficulty === 'max') {
+    return applyCheckpointsForDifficulty(level, difficulty);
+  }
+
+  if (level.doodle) {
+    let spikeIdx = 0;
+    let breakIdx = 0;
+    const doodlePlatforms = level.doodlePlatforms.map((p) => {
+      if (p.kind === 'spike') {
+        spikeIdx += 1;
+        // Easy turns most spike pads into friendly normal pads; Normal turns half into normal pads
+        const soften = difficulty === 'easy' ? spikeIdx % 4 !== 0 : spikeIdx % 2 === 0;
+        if (soften) return { ...p, kind: 'normal' as const };
+      } else if (p.kind === 'breakable' && difficulty === 'easy') {
+        breakIdx += 1;
+        if (breakIdx % 2 === 0) return { ...p, kind: 'normal' as const };
+      } else if (p.kind === 'moving') {
+        return {
+          ...p,
+          moveSpeed: p.moveSpeed * (difficulty === 'easy' ? 0.65 : 0.85),
+        };
+      }
+      return p;
+    });
+
+    const doodleHazards = level.doodleHazards.filter((_, i) =>
+      difficulty === 'easy' ? i % 3 === 0 : i % 2 === 0
+    );
+
+    return applyCheckpointsForDifficulty(
+      {
+        ...level,
+        doodlePlatforms,
+        doodleHazards,
+      },
+      difficulty
+    );
+  }
 
   if (level.freefall) {
     const fallSpeed = getEffectiveSpeed(level.fallSpeed, difficulty, 'fall');
@@ -1521,11 +2100,14 @@ export function applyDifficulty(level: LevelData, difficulty: Difficulty): Level
       }
     }
 
-    return {
-      ...level,
-      fallSpeed,
-      spikeBlocks: keepBlocks,
-    };
+    return applyCheckpointsForDifficulty(
+      {
+        ...level,
+        fallSpeed,
+        spikeBlocks: keepBlocks,
+      },
+      difficulty
+    );
   }
 
   // Worlds 1 & 2 (Surface + Underground auto-scroll)
@@ -1580,23 +2162,29 @@ export function applyDifficulty(level: LevelData, difficulty: Difficulty): Level
     tiles.push(t);
   }
 
-  return {
-    ...level,
-    scrollSpeed,
-    tiles,
-    spikes,
-    fallingBlocks,
-    coins,
-  };
+  return applyCheckpointsForDifficulty(
+    {
+      ...level,
+      scrollSpeed,
+      tiles,
+      spikes,
+      fallingBlocks,
+      coins,
+    },
+    difficulty
+  );
 }
 
 /**
- * Builds any of the 30 escalating levels for Rage Elrik Rage
- * (1–10: surface, 11–20: underground auto-scroll, 21–30: free-fall spike blocks).
+ * Builds any of the 40 escalating levels for Rage Elrik Rage
+ * (1–10: surface, 11–20: underground auto-scroll, 21–30: free-fall spike blocks, 31–40: Doodle Jump).
  */
 export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelData {
   const levelIndex = Math.max(0, Math.min(LEVEL_COUNT - 1, Math.floor(rawIndex)));
   const meta = LEVEL_METAS[levelIndex];
+  if (meta.doodle) {
+    return applyDifficulty(buildDoodleLevel(meta), difficulty);
+  }
   if (meta.freefall) {
     return applyDifficulty(buildFreefallLevel(meta), difficulty);
   }
@@ -1930,6 +2518,12 @@ export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelD
   // Keep flag pole heroically tall without ever clipping off the top of the 720px screen
   const poleHeight = Math.min(TILE_SIZE * 5.2, Math.max(TILE_SIZE * 3.4, (goalRow - 1.2) * TILE_SIZE));
 
+  const baseCp: Checkpoint = {
+    x: cpX,
+    y: cpRow * TILE_SIZE,
+    activated: false,
+  };
+
   const rawLevel: LevelData = {
     index: meta.index,
     name: meta.name,
@@ -1939,6 +2533,7 @@ export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelD
     scrollSpeed: meta.scrollSpeed ?? 0,
     freefall: false,
     fallSpeed: 0,
+    doodle: false,
     shaftWidth: 0,
     width: b.cursor * TILE_SIZE,
     height: WORLD_HEIGHT,
@@ -1947,15 +2542,14 @@ export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelD
     tiles: b.tiles,
     spikes: b.spikes,
     spikeBlocks: [],
+    doodlePlatforms: [],
+    doodleHazards: [],
     fallingBlocks: b.fallingBlocks,
     platforms: b.platforms,
     coins: b.coins,
     signs: b.signs,
-    checkpoint: {
-      x: cpX,
-      y: cpRow * TILE_SIZE,
-      activated: false,
-    },
+    checkpoint: baseCp,
+    checkpoints: [baseCp],
     goal: {
       x: goalX,
       y: goalRow * TILE_SIZE,

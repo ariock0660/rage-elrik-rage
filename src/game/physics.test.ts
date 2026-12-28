@@ -7,7 +7,7 @@ import {
   respawnPlayer,
   stepWorld,
 } from './physics';
-import { buildLevel, getEffectiveSpeed } from './level';
+import { buildLevel, getCheckpointCountForDifficulty, getEffectiveSpeed } from './level';
 import { createEmptyGamepadPrev, mapGamepadState, selectActiveGamepad } from './gamepad';
 import {
   InterpolatedRemoteEntry,
@@ -29,6 +29,9 @@ import { LEVEL_COUNT } from './level';
 import { MUSIC_TRACKS, getNextTrackIndex } from './music';
 import {
   COYOTE_TIME,
+  DOODLE_BOUNCE_VY,
+  DOODLE_SHAFT_WIDTH,
+  DOODLE_SPRING_VY,
   FREEFALL_SHAFT_WIDTH,
   InputState,
   OUTFIT_COLORS,
@@ -477,7 +480,7 @@ test('music playlist includes all 3 relative MP3 tracks and loops 0 -> 1 -> 2 ->
 });
 
 test('all 10 World 3 free-fall levels (21–30) escalate fall speed, contain spike blocks, and keep drop start safe', () => {
-  assert.equal(LEVEL_COUNT, 30);
+  assert.equal(LEVEL_COUNT, 40);
   let prevFall = 0;
   for (let i = 20; i < 30; i++) {
     const w = createInitialWorld(null, i);
@@ -780,6 +783,241 @@ test('outfit color palette contains classic untouched preset plus distinct tints
   assert.ok(classic && classic.tintHex === null);
   const tintedIds = new Set(OUTFIT_COLORS.filter((c) => c.tintHex !== null).map((c) => c.id));
   assert.ok(tintedIds.size >= 5);
+});
+
+test('checkpoints scale by difficulty across all 4 worlds (1 easy, 2 normal, 3 max) and respawn sequentially', () => {
+  assert.equal(getCheckpointCountForDifficulty('easy'), 1);
+  assert.equal(getCheckpointCountForDifficulty('normal'), 2);
+  assert.equal(getCheckpointCountForDifficulty('max'), 3);
+
+  const sampleIndices = [0, 10, 20, 30, 39];
+  for (const idx of sampleIndices) {
+    for (const diff of ['easy', 'normal', 'max'] as const) {
+      const lvl = buildLevel(idx, diff);
+      const expected = getCheckpointCountForDifficulty(diff);
+      assert.equal(
+        lvl.checkpoints.length,
+        expected,
+        `Level ${idx + 1} (${diff}) expected ${expected} checkpoints, got ${lvl.checkpoints.length}`
+      );
+      if (lvl.freefall) {
+        for (let c = 1; c < lvl.checkpoints.length; c++) {
+          assert.ok(
+            lvl.checkpoints[c].y > lvl.checkpoints[c - 1].y,
+            `Freefall level ${idx + 1} (${diff}) checkpoints must increase in Y`
+          );
+        }
+      } else if (lvl.doodle) {
+        for (let c = 1; c < lvl.checkpoints.length; c++) {
+          assert.ok(
+            lvl.checkpoints[c].y < lvl.checkpoints[c - 1].y,
+            `Doodle level ${idx + 1} (${diff}) checkpoints must ascend (decrease in Y)`
+          );
+        }
+      } else {
+        for (let c = 1; c < lvl.checkpoints.length; c++) {
+          assert.ok(
+            lvl.checkpoints[c].x > lvl.checkpoints[c - 1].x,
+            `Horizontal level ${idx + 1} (${diff}) checkpoints must increase in X`
+          );
+        }
+      }
+    }
+  }
+
+  // Test sequential activation & HUD counter in max (3 cp)
+  const wMax = createInitialWorld(null, 0, 'max');
+  wMax.mode = 'playing';
+  const snap = getHudSnapshot(wMax);
+  assert.equal(snap.checkpointsTotal, 3);
+  assert.equal(snap.checkpointsActivated, 0);
+
+  const [cp0, cp1] = wMax.level.checkpoints;
+  wMax.player.x = cp0.x - wMax.player.w / 2;
+  wMax.player.y = cp0.y - wMax.player.h;
+  stepWorld(wMax, idleInput(), 1 / 60, 1024);
+  assert.equal(wMax.activeCheckpointIndex, 0);
+  assert.equal(getHudSnapshot(wMax).checkpointsActivated, 1);
+
+  wMax.player.x = cp1.x - wMax.player.w / 2;
+  wMax.player.y = cp1.y - wMax.player.h;
+  stepWorld(wMax, idleInput(), 1 / 60, 1024);
+  assert.equal(wMax.activeCheckpointIndex, 1);
+  assert.equal(getHudSnapshot(wMax).checkpointsActivated, 2);
+
+  respawnPlayer(wMax, true);
+  assert.ok(Math.abs(wMax.player.x - cp1.x) < 40, 'Respawn must use the furthest reached checkpoint (cp1)');
+  assert.ok(Math.abs(wMax.player.y - (cp1.y - wMax.player.h)) < 40);
+
+  // Full restart resets checkpoints
+  respawnPlayer(wMax, false);
+  assert.equal(wMax.activeCheckpointIndex, -1);
+  assert.equal(getHudSnapshot(wMax).checkpointsActivated, 0);
+});
+
+test('all 10 World 4 Doodle Jump levels (31–40) are reachable, safe at spawn, and ascend to the summit', () => {
+  for (let i = 30; i < 40; i++) {
+    const w = createInitialWorld(null, i, 'max');
+    w.mode = 'playing';
+    assert.equal(w.level.doodle, true, `Level ${i + 1} must be doodle mode`);
+    assert.equal(w.level.freefall, false);
+    assert.equal(w.level.underground, false);
+    assert.equal(w.level.shaftWidth, DOODLE_SHAFT_WIDTH);
+    assert.ok(w.level.doodlePlatforms.length >= 25, `Level ${i + 1} must contain enough doodle pads`);
+    assert.ok(w.level.goal.y < w.level.spawnY - 2000, `Level ${i + 1} summit must be far above spawn`);
+    assert.ok(
+      w.level.doodlePlatforms.some((p) => p.kind === 'spring' || p.kind === 'trampoline'),
+      `Level ${i + 1} must have jump boost pads`
+    );
+
+    // Every level's safe solid path (non-breakable, non-spike) must have vertical gaps <= 130px (< 156px bounce apex)
+    const safeYs = w.level.doodlePlatforms
+      .filter((p) => p.kind !== 'breakable' && p.kind !== 'spike')
+      .map((p) => p.origY)
+      .sort((a, b) => b - a);
+    safeYs.unshift(w.level.spawnY + 40);
+    safeYs.push(w.level.goal.y);
+    for (let k = 1; k < safeYs.length; k++) {
+      const dy = safeYs[k - 1] - safeYs[k];
+      assert.ok(
+        dy <= 130,
+        `Level ${i + 1} has an unreachable vertical gap of ${dy.toFixed(1)}px`
+      );
+    }
+
+    // Must survive 3 seconds of idle auto-bouncing on bottom safety floor
+    for (let f = 0; f < 180; f++) {
+      stepWorld(w, idleInput(), 1 / 60, 1024);
+    }
+    assert.equal(w.player.dead, false, `Level ${i + 1} spawn must stay safe while idle bouncing`);
+
+    // Reaching the summit terrace triggers victory & 100% progress
+    w.player.x = w.level.goal.x - w.player.w / 2;
+    w.player.y = w.level.goal.y - w.player.h - 2;
+    w.player.vy = 20;
+    stepWorld(w, idleInput(), 1 / 60, 1024);
+    assert.equal(w.mode, 'victory', `Level ${i + 1} summit must trigger victory`);
+    assert.equal(getHudSnapshot(w).progressPct, 100);
+    assert.equal(getHudSnapshot(w).isDoodle, true);
+  }
+});
+
+test('Doodle Jump mechanics: spring boost, breakable cardboard, vanish pad, spike pad, hazard, wrap-around, and fall death', () => {
+  const makeDoodle = () => {
+    const w = createInitialWorld(null, 30, 'max');
+    w.mode = 'playing';
+    w.level.doodleHazards = [];
+    return w;
+  };
+
+  // Spring super-bounce
+  const wSpring = makeDoodle();
+  const springPad = {
+    id: 9001,
+    x: 200,
+    y: wSpring.player.y + wSpring.player.h + 4,
+    w: 96,
+    h: 18,
+    origX: 200,
+    origY: wSpring.player.y + wSpring.player.h + 4,
+    kind: 'spring' as const,
+    moveAmpX: 0,
+    moveSpeed: 0,
+    movePhase: 0,
+    broken: false,
+    breakTimer: 0,
+    fallVy: 0,
+    vanished: false,
+    springAnim: 0,
+  };
+  wSpring.level.doodlePlatforms = [springPad];
+  wSpring.player.x = 220;
+  wSpring.player.vy = 260;
+  stepWorld(wSpring, idleInput(), 1 / 60, 1024);
+  assert.ok(wSpring.player.vy <= DOODLE_SPRING_VY + 40, `Expected super spring bounce, got ${wSpring.player.vy}`);
+  assert.ok(springPad.springAnim > 0);
+
+  // Breakable cardboard collapses without bouncing upward
+  const wBreak = makeDoodle();
+  const brkPad = { ...springPad, id: 9002, kind: 'breakable' as const };
+  wBreak.level.doodlePlatforms = [brkPad];
+  wBreak.player.x = 220;
+  wBreak.player.vy = 260;
+  stepWorld(wBreak, idleInput(), 1 / 60, 1024);
+  assert.equal(brkPad.broken, true);
+  assert.ok(wBreak.player.vy > 0, 'Breakable cardboard must not bounce the player up');
+
+  // Vanish pad bounces once and then disappears
+  const wVanish = makeDoodle();
+  const vanPad = { ...springPad, id: 9003, kind: 'vanish' as const };
+  wVanish.level.doodlePlatforms = [vanPad];
+  wVanish.player.x = 220;
+  wVanish.player.vy = 260;
+  stepWorld(wVanish, idleInput(), 1 / 60, 1024);
+  assert.equal(vanPad.vanished, true);
+  assert.ok(wVanish.player.vy <= DOODLE_BOUNCE_VY + 40);
+
+  // Spike pad kills player on landing
+  const wSpike = makeDoodle();
+  const spkPad = { ...springPad, id: 9004, kind: 'spike' as const };
+  wSpike.level.doodlePlatforms = [spkPad];
+  wSpike.player.x = 220;
+  wSpike.player.vy = 260;
+  stepWorld(wSpike, idleInput(), 1 / 60, 1024);
+  assert.equal(wSpike.player.dead, true);
+
+  // Hovering doodle mine kills player on contact
+  const wHaz = makeDoodle();
+  wHaz.level.doodleHazards = [
+    {
+      id: 99,
+      x: wHaz.player.x + wHaz.player.w / 2,
+      y: wHaz.player.y + wHaz.player.h / 2,
+      origX: wHaz.player.x + wHaz.player.w / 2,
+      origY: wHaz.player.y + wHaz.player.h / 2,
+      r: 22,
+      moveAmpX: 0,
+      moveSpeed: 0,
+      movePhase: 0,
+    },
+  ];
+  stepWorld(wHaz, idleInput(), 1 / 60, 1024);
+  assert.equal(wHaz.player.dead, true);
+
+  // Horizontal screen wrap-around left -> right and right -> left
+  const wWrap = makeDoodle();
+  wWrap.player.x = -wWrap.player.w - 4;
+  wWrap.player.vx = -200;
+  stepWorld(wWrap, { left: true, right: false, jumpHeld: false, jumpJustPressed: false }, 1 / 60, 1024);
+  assert.ok(wWrap.player.x > DOODLE_SHAFT_WIDTH - 60, `Expected wrap to right edge, got ${wWrap.player.x}`);
+
+  wWrap.player.x = DOODLE_SHAFT_WIDTH + 10;
+  wWrap.player.vx = 200;
+  stepWorld(wWrap, { left: false, right: true, jumpHeld: false, jumpJustPressed: false }, 1 / 60, 1024);
+  assert.ok(wWrap.player.x < 40, `Expected wrap to left edge, got ${wWrap.player.x}`);
+
+  // Falling below camera kills player
+  const wFall = makeDoodle();
+  wFall.player.y = wFall.cameraY + 800;
+  stepWorld(wFall, idleInput(), 1 / 60, 1024);
+  assert.equal(wFall.player.dead, true);
+});
+
+test('World 4 Doodle Jump difficulty thins spike pads and hazards from max down to normal and easy', () => {
+  const maxLvl = buildLevel(39, 'max');
+  const normLvl = buildLevel(39, 'normal');
+  const easyLvl = buildLevel(39, 'easy');
+
+  const countTraps = (l: typeof maxLvl) =>
+    l.doodlePlatforms.filter((p) => p.kind === 'spike').length + l.doodleHazards.length;
+
+  assert.ok(
+    countTraps(easyLvl) < countTraps(normLvl) && countTraps(normLvl) < countTraps(maxLvl),
+    `Expected World 4 traps easy (${countTraps(easyLvl)}) < normal (${countTraps(normLvl)}) < max (${countTraps(maxLvl)})`
+  );
+  assert.equal(easyLvl.checkpoints.length, 1);
+  assert.equal(normLvl.checkpoints.length, 2);
+  assert.equal(maxLvl.checkpoints.length, 3);
 });
 
 

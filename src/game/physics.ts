@@ -3,6 +3,16 @@ import {
   AIR_ACCEL,
   AIR_DECEL,
   COYOTE_TIME,
+  DOODLE_ACCEL,
+  DOODLE_BOUNCE_VY,
+  DOODLE_DECEL,
+  DOODLE_FAST_FALL_MULT,
+  DOODLE_GRAVITY_DOWN,
+  DOODLE_GRAVITY_UP,
+  DOODLE_MAX_FALL_SPEED,
+  DOODLE_MOVE_SPEED,
+  DOODLE_SPRING_VY,
+  DOODLE_TRAMPOLINE_VY,
   DOUBLE_JUMP_VY,
   Difficulty,
   FREEFALL_ACCEL,
@@ -149,6 +159,9 @@ export function createInitialWorld(
 ): WorldState {
   const level = buildLevel(levelIndex, difficulty);
   const initialChaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
+  const initialCamY = level.doodle
+    ? Math.max(0, Math.min(level.height - 720, level.spawnY - 470))
+    : 0;
   return {
     mode: 'title',
     difficulty,
@@ -161,7 +174,7 @@ export function createInitialWorld(
     coinsCollected: 0,
     trapsTriggered: 0,
     cameraX: 0,
-    cameraY: 0,
+    cameraY: initialCamY,
     chaseX: initialChaseX,
     scrollGraceTimer: level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0,
     shakeTrauma: 0,
@@ -172,6 +185,7 @@ export function createInitialWorld(
     floatingTexts: [],
     particles: createParticlePool(),
     events: [],
+    activeCheckpointIndex: -1,
     checkpointReached: false,
     bestTime,
   };
@@ -196,7 +210,9 @@ export function loadLevelIntoWorld(
   world.coinsCollected = 0;
   world.trapsTriggered = 0;
   world.cameraX = 0;
-  world.cameraY = 0;
+  world.cameraY = level.doodle
+    ? Math.max(0, Math.min(level.height - 720, level.spawnY - 470))
+    : 0;
   world.chaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
   world.scrollGraceTimer = level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0;
   world.shakeTrauma = 0;
@@ -206,6 +222,7 @@ export function loadLevelIntoWorld(
   world.deathMarkers = [];
   world.floatingTexts = [];
   world.events = [];
+  world.activeCheckpointIndex = -1;
   world.checkpointReached = false;
   world.bestTime = bestTime;
   world.mode = startPlaying ? 'playing' : 'title';
@@ -256,6 +273,19 @@ export function resetLevelEntities(level: LevelData): void {
     sb.trollTriggered = false;
     sb.trollProgress = 0;
   }
+  for (const dp of level.doodlePlatforms) {
+    dp.x = dp.origX;
+    dp.y = dp.origY;
+    dp.broken = false;
+    dp.breakTimer = 0;
+    dp.fallVy = 0;
+    dp.vanished = false;
+    dp.springAnim = 0;
+  }
+  for (const dh of level.doodleHazards) {
+    dh.x = dh.origX;
+    dh.y = dh.origY;
+  }
   for (const c of level.coins) {
     if (c.kind === 'trap' || c.kind === 'normal') {
       c.collected = false;
@@ -267,18 +297,28 @@ export function resetLevelEntities(level: LevelData): void {
 export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
   const { level } = world;
   resetLevelEntities(level);
-  const spawnX =
-    keepCheckpoint && world.checkpointReached
-      ? level.freefall
-        ? level.checkpoint.x - PLAYER_HITBOX_W / 2
-        : level.checkpoint.x
-      : level.spawnX;
-  const spawnY =
-    keepCheckpoint && world.checkpointReached
-      ? level.freefall
-        ? level.checkpoint.y - 40
-        : level.checkpoint.y - PLAYER_HITBOX_H
-      : level.spawnY;
+
+  const cps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  let cpIdx = world.activeCheckpointIndex;
+  // Backward-compat if a test sets checkpointReached = true manually
+  if (keepCheckpoint && world.checkpointReached && cpIdx < 0) {
+    cpIdx = 0;
+  }
+  const activeCp =
+    keepCheckpoint && cpIdx >= 0 && cpIdx < cps.length ? cps[cpIdx] : null;
+
+  const spawnX = activeCp
+    ? level.freefall || level.doodle
+      ? activeCp.x - PLAYER_HITBOX_W / 2
+      : activeCp.x
+    : level.spawnX;
+  const spawnY = activeCp
+    ? level.freefall
+      ? activeCp.y - 40
+      : level.doodle
+      ? activeCp.y - PLAYER_HITBOX_H - 12
+      : activeCp.y - PLAYER_HITBOX_H
+    : level.spawnY;
 
   world.player = createPlayer(spawnX, spawnY);
   world.hitstopTimer = 0;
@@ -286,6 +326,10 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
   world.floatingTexts = [];
   if (!keepCheckpoint) {
     level.checkpoint.activated = false;
+    for (const c of level.checkpoints) {
+      c.activated = false;
+    }
+    world.activeCheckpointIndex = -1;
     world.checkpointReached = false;
     world.deaths = 0;
     world.mercyBonus = 0;
@@ -299,7 +343,10 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
       c.collected = false;
     }
   }
-  if (level.freefall) {
+  if (level.doodle) {
+    world.cameraX = 0;
+    world.cameraY = Math.max(0, Math.min(level.height - 720, spawnY - 470));
+  } else if (level.freefall) {
     world.cameraX = 0;
     world.cameraY = Math.max(0, spawnY - 170);
   } else {
@@ -369,7 +416,13 @@ export function killPlayer(world: WorldState, reasonX?: number, reasonY?: number
 
 export function getHudSnapshot(world: WorldState): HudSnapshot {
   let progressPct = 0;
-  if (world.level.freefall) {
+  if (world.level.doodle) {
+    const maxClimb = Math.max(1, world.level.spawnY - world.level.goal.y);
+    progressPct = Math.max(
+      0,
+      Math.min(100, Math.round(((world.level.spawnY - world.player.y) / maxClimb) * 100))
+    );
+  } else if (world.level.freefall) {
     const maxDrop = Math.max(1, world.level.goal.y - world.level.spawnY);
     progressPct = Math.max(
       0,
@@ -382,6 +435,8 @@ export function getHudSnapshot(world: WorldState): HudSnapshot {
       Math.min(100, Math.round(((world.player.x - world.level.spawnX) / maxGoalX) * 100))
     );
   }
+  const cps = world.level.checkpoints.length > 0 ? world.level.checkpoints : [world.level.checkpoint];
+  const checkpointsActivated = cps.filter((c) => c.activated).length;
   const chaseClose =
     world.level.scrollSpeed > 0 && world.player.x - world.chaseX < 180;
   return {
@@ -392,6 +447,7 @@ export function getHudSnapshot(world: WorldState): HudSnapshot {
     levelDifficulty: world.level.difficulty,
     isUnderground: world.level.underground,
     isFreefall: world.level.freefall,
+    isDoodle: world.level.doodle,
     scrollSpeed: world.level.scrollSpeed,
     fallSpeed: world.level.fallSpeed,
     chaseClose,
@@ -403,6 +459,8 @@ export function getHudSnapshot(world: WorldState): HudSnapshot {
     coinsCollected: world.coinsCollected,
     trapsTriggered: world.trapsTriggered,
     checkpointReached: world.checkpointReached,
+    checkpointsActivated,
+    checkpointsTotal: cps.length,
     lastQuip: world.lastQuip,
     quipVisible: world.quipTimer > 0,
     bestTime: world.bestTime,
@@ -481,6 +539,12 @@ export function stepWorld(
     if (p.respawnTimer <= 0) {
       respawnPlayer(world, true);
     }
+    return;
+  }
+
+  // Delegate World 4 Doodle Jump vertical ascending gameplay cleanly
+  if (level.doodle) {
+    stepDoodleWorld(world, input, dt);
     return;
   }
 
@@ -945,20 +1009,28 @@ export function stepWorld(
     }
   }
 
-  // ── Checkpoint Flag ───────────────────────────────────────────────────────
-  if (!level.checkpoint.activated && Math.abs(p.x + p.w / 2 - level.checkpoint.x) < 36) {
-    level.checkpoint.activated = true;
-    world.checkpointReached = true;
-    world.events.push({ type: 'checkpoint', x: level.checkpoint.x, y: level.checkpoint.y - 60 });
-    spawnBurst(world.particles, level.checkpoint.x, level.checkpoint.y - 64, 14, '#38bdf8', 150, 180, 5);
-    world.floatingTexts.push({
-      x: level.checkpoint.x,
-      y: level.checkpoint.y - 96,
-      text: 'Checkpoint !',
-      color: '#bae6fd',
-      life: 1.4,
-      maxLife: 1.4,
-    });
+  // ── Checkpoint Flags (supports 1 easy / 2 normal / 3 max) ─────────────────
+  const cps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  for (let i = 0; i < cps.length; i++) {
+    const cp = cps[i];
+    if (!cp.activated && Math.abs(p.x + p.w / 2 - cp.x) < 40) {
+      cp.activated = true;
+      if (i > world.activeCheckpointIndex) {
+        world.activeCheckpointIndex = i;
+      }
+      world.checkpointReached = true;
+      world.events.push({ type: 'checkpoint', x: cp.x, y: cp.y - 60 });
+      spawnBurst(world.particles, cp.x, cp.y - 64, 14, '#38bdf8', 150, 180, 5);
+      const label = cps.length > 1 ? `Checkpoint ${i + 1}/${cps.length} !` : 'Checkpoint !';
+      world.floatingTexts.push({
+        x: cp.x,
+        y: cp.y - 96,
+        text: label,
+        color: '#bae6fd',
+        life: 1.4,
+        maxLife: 1.4,
+      });
+    }
   }
 
   // ── Goal Flagpole (Victory!) ──────────────────────────────────────────────
@@ -1174,20 +1246,28 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
     }
   }
 
-  // Mid-shaft Checkpoint banner
-  if (!level.checkpoint.activated && p.y + p.h >= level.checkpoint.y) {
-    level.checkpoint.activated = true;
-    world.checkpointReached = true;
-    world.events.push({ type: 'checkpoint', x: level.checkpoint.x, y: level.checkpoint.y });
-    spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 14, '#38bdf8', 160, 120, 5);
-    world.floatingTexts.push({
-      x: level.shaftWidth / 2,
-      y: level.checkpoint.y - 24,
-      text: 'Checkpoint !',
-      color: '#bae6fd',
-      life: 1.4,
-      maxLife: 1.4,
-    });
+  // Free-fall Checkpoint banners (supports 1 easy / 2 normal / 3 max)
+  const ffCps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  for (let i = 0; i < ffCps.length; i++) {
+    const cp = ffCps[i];
+    if (!cp.activated && p.y + p.h >= cp.y) {
+      cp.activated = true;
+      if (i > world.activeCheckpointIndex) {
+        world.activeCheckpointIndex = i;
+      }
+      world.checkpointReached = true;
+      world.events.push({ type: 'checkpoint', x: cp.x, y: cp.y });
+      spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 14, '#38bdf8', 160, 120, 5);
+      const label = ffCps.length > 1 ? `Checkpoint ${i + 1}/${ffCps.length} !` : 'Checkpoint !';
+      world.floatingTexts.push({
+        x: level.shaftWidth / 2,
+        y: cp.y - 24,
+        text: label,
+        color: '#bae6fd',
+        life: 1.4,
+        maxLife: 1.4,
+      });
+    }
   }
 
   // Safe bottom landing floor -> Victory!
@@ -1208,8 +1288,237 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
 
   // Keep player near upper third of viewport (~72% forward look-down sightline!)
   const maxCamY = Math.max(0, level.height - 720);
+  const targetCamX = 0;
+  world.cameraX = targetCamX;
   const targetCamY = Math.max(0, Math.min(maxCamY, p.y - 190));
   world.cameraY += (targetCamY - world.cameraY) * Math.min(1, dt * 11);
+}
+
+function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void {
+  const { level, player: p } = world;
+  p.aliveTime += dt;
+  p.animTime += dt;
+  p.grounded = false;
+  p.onPlatformId = null;
+  p.squashX += (1 - p.squashX) * Math.min(1, dt * 13);
+  p.squashY += (1 - p.squashY) * Math.min(1, dt * 13);
+
+  // Snappy horizontal Doodle steering
+  const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  if (moveDir !== 0) {
+    if (moveDir !== p.facing) {
+      p.facing = moveDir as 1 | -1;
+      p.skidTimer = 0.14;
+      p.skidMaxDuration = 0.14;
+    }
+    p.vx += moveDir * DOODLE_ACCEL * dt;
+    if (p.vx > DOODLE_MOVE_SPEED) p.vx = DOODLE_MOVE_SPEED;
+    if (p.vx < -DOODLE_MOVE_SPEED) p.vx = -DOODLE_MOVE_SPEED;
+  } else {
+    if (Math.abs(p.vx) <= DOODLE_DECEL * dt) {
+      p.vx = 0;
+    } else {
+      p.vx -= Math.sign(p.vx) * DOODLE_DECEL * dt;
+    }
+  }
+  if (p.skidTimer > 0) p.skidTimer = Math.max(0, p.skidTimer - dt);
+
+  p.x += p.vx * dt;
+  // Classic Doodle Jump horizontal screen wrap-around!
+  const midX = p.x + p.w / 2;
+  if (midX < 0) {
+    p.x = level.shaftWidth - p.w / 2;
+  } else if (midX > level.shaftWidth) {
+    p.x = -p.w / 2;
+  }
+
+  // Gravity (snappy arc + optional fast-fall on Down/S)
+  const grav =
+    p.vy < 0
+      ? DOODLE_GRAVITY_UP
+      : DOODLE_GRAVITY_DOWN * (input.down ? DOODLE_FAST_FALL_MULT : 1);
+  p.vy = Math.min(DOODLE_MAX_FALL_SPEED, p.vy + grav * dt);
+
+  const prevBottom = p.y + p.h;
+  p.y += p.vy * dt;
+
+  // Update moving platforms, breaking cardboard animations, and spring flashes
+  for (const dp of level.doodlePlatforms) {
+    if (dp.springAnim > 0) {
+      dp.springAnim = Math.max(0, dp.springAnim - dt * 3.5);
+    }
+    if (dp.moveAmpX !== 0 && dp.moveSpeed !== 0) {
+      const nextX = dp.origX + Math.sin(world.elapsedTime * dp.moveSpeed + dp.movePhase) * dp.moveAmpX;
+      dp.x = Math.max(6, Math.min(level.shaftWidth - dp.w - 6, nextX));
+    }
+    if (dp.broken) {
+      dp.breakTimer += dt;
+      dp.fallVy += 1100 * dt;
+      dp.y += dp.fallVy * dt;
+    }
+  }
+
+  // One-way auto-bounce landing check when falling downward
+  if (p.vy >= 0) {
+    for (const dp of level.doodlePlatforms) {
+      if (dp.broken || dp.vanished) continue;
+      // Support wrap-around landing check across left/right shaft edges
+      const overlapsX =
+        (p.x + p.w > dp.x + 2 && p.x < dp.x + dp.w - 2) ||
+        (p.x + p.w - level.shaftWidth > dp.x + 2 && p.x - level.shaftWidth < dp.x + dp.w - 2) ||
+        (p.x + p.w + level.shaftWidth > dp.x + 2 && p.x + level.shaftWidth < dp.x + dp.w - 2);
+      const crossedTop = prevBottom <= dp.y + 16 && p.y + p.h >= dp.y;
+
+      if (overlapsX && crossedTop) {
+        if (dp.kind === 'spike') {
+          killPlayer(world, p.x + p.w / 2, dp.y);
+          return;
+        }
+        if (dp.kind === 'breakable') {
+          dp.broken = true;
+          dp.fallVy = 80;
+          world.trapsTriggered += 1;
+          world.events.push({ type: 'crumbleStart', x: dp.x + dp.w / 2, y: dp.y });
+          spawnBurst(world.particles, dp.x + dp.w / 2, dp.y + dp.h / 2, 7, '#a16207', 120, 420, 5);
+          continue; // Falls straight through broken cardboard!
+        }
+
+        // Solid bounce!
+        p.y = dp.y - p.h;
+        p.grounded = true;
+        p.animTime = 0;
+
+        if (dp.kind === 'spring') {
+          p.vy = DOODLE_SPRING_VY;
+          p.justUsedDoubleJump = true;
+          p.squashX = 0.72;
+          p.squashY = 1.38;
+          dp.springAnim = 1;
+          world.events.push({ type: 'springBounce', x: dp.x + dp.w / 2, y: dp.y });
+          spawnBurst(world.particles, dp.x + dp.w / 2, dp.y, 12, '#ef4444', 180, 220, 5);
+          spawnBurst(world.particles, dp.x + dp.w / 2, dp.y, 8, '#fde047', 150, 140, 4);
+        } else if (dp.kind === 'trampoline') {
+          p.vy = DOODLE_TRAMPOLINE_VY;
+          p.justUsedDoubleJump = true;
+          p.squashX = 0.76;
+          p.squashY = 1.3;
+          dp.springAnim = 1;
+          world.events.push({ type: 'springBounce', x: dp.x + dp.w / 2, y: dp.y });
+          spawnBurst(world.particles, dp.x + dp.w / 2, dp.y, 10, '#f59e0b', 160, 200, 5);
+        } else {
+          p.vy = DOODLE_BOUNCE_VY;
+          p.justUsedDoubleJump = false;
+          p.squashX = 0.84;
+          p.squashY = 1.22;
+          world.events.push({ type: 'jump', x: p.x + p.w / 2, y: dp.y });
+          spawnBurst(world.particles, p.x + p.w / 2, dp.y, 4, '#86efac', 90, 200, 4);
+        }
+
+        if (dp.kind === 'vanish') {
+          dp.vanished = true;
+          spawnBurst(world.particles, dp.x + dp.w / 2, dp.y + dp.h / 2, 8, '#f8fafc', 110, 80, 5);
+        }
+        break;
+      }
+    }
+  }
+
+  // Expressive aerial pose
+  p.action = p.justUsedDoubleJump && p.vy < -120 ? 'doubleJump' : 'jump';
+  p.idleTime = 0;
+
+  // Hovering spiked doodle mine hazards
+  for (const dh of level.doodleHazards) {
+    if (dh.moveAmpX !== 0 && dh.moveSpeed !== 0) {
+      dh.x = dh.origX + Math.sin(world.elapsedTime * dh.moveSpeed + dh.movePhase) * dh.moveAmpX;
+    }
+    const dx = p.x + p.w / 2 - dh.x;
+    const dy = p.y + p.h / 2 - dh.y;
+    const hitR = dh.r + 7; // Forgiving near-miss hitbox
+    if (dx * dx + dy * dy <= hitR * hitR) {
+      killPlayer(world, dh.x, dh.y);
+      return;
+    }
+  }
+
+  // Coins & -1 mercy stars
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    const dx = p.x + p.w / 2 - c.x;
+    const dy = p.y + p.h / 2 - c.y;
+    const hitR = c.r + 16;
+    if (dx * dx + dy * dy <= hitR * hitR) {
+      c.collected = true;
+      world.coinsCollected += 1;
+      if (c.kind === 'mercy') {
+        world.mercyBonus += 1;
+        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 16,
+          text: '-1 Mort !',
+          color: '#6ee7b7',
+          life: 1.3,
+          maxLife: 1.3,
+        });
+      } else {
+        world.events.push({ type: 'coin', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 7, '#fde047', 120, 180, 4);
+      }
+    }
+  }
+
+  // Ordered Checkpoint banners (1 easy / 2 normal / 3 max)
+  const dCps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  for (let i = 0; i < dCps.length; i++) {
+    const cp = dCps[i];
+    if (!cp.activated && p.y + p.h <= cp.y + 8) {
+      cp.activated = true;
+      if (i > world.activeCheckpointIndex) {
+        world.activeCheckpointIndex = i;
+      }
+      world.checkpointReached = true;
+      world.events.push({ type: 'checkpoint', x: cp.x, y: cp.y });
+      spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h / 2, 14, '#0284c7', 160, 120, 5);
+      const label = dCps.length > 1 ? `Checkpoint ${i + 1}/${dCps.length} !` : 'Checkpoint !';
+      world.floatingTexts.push({
+        x: level.shaftWidth / 2,
+        y: cp.y - 30,
+        text: label,
+        color: '#38bdf8',
+        life: 1.4,
+        maxLife: 1.4,
+      });
+    }
+  }
+
+  // Summit terrace victory check!
+  if (p.y + p.h <= level.goal.y + 6) {
+    p.y = level.goal.y - p.h;
+    p.vy = 0;
+    p.grounded = true;
+    level.goal.reached = true;
+    world.mode = 'victory';
+    if (world.bestTime === null || world.elapsedTime < world.bestTime) {
+      world.bestTime = world.elapsedTime;
+    }
+    world.events.push({ type: 'victory', x: level.goal.x, y: level.goal.y - 60 });
+    spawnBurst(world.particles, p.x + p.w / 2, p.y, 24, '#facc15', 240, 220, 6);
+    spawnBurst(world.particles, level.goal.x, level.goal.y - 80, 18, '#fb7185', 200, 220, 5);
+    return;
+  }
+
+  // Upward-only Doodle Jump camera tracking
+  const desiredCamY = Math.max(0, p.y - 290);
+  if (desiredCamY < world.cameraY) {
+    world.cameraY += (desiredCamY - world.cameraY) * Math.min(1, dt * 10);
+  }
+
+  // Falling below the bottom edge of the visible notebook kills the player!
+  if (p.y > world.cameraY + 756) {
+    killPlayer(world, Math.max(24, Math.min(level.shaftWidth - 24, p.x + p.w / 2)), world.cameraY + 690);
+  }
 }
 
 /**
@@ -1262,7 +1571,7 @@ export function resolveRemotePlayerCollisions(
       const pushDir = p.x + p.w / 2 < rp.x + PLAYER_HITBOX_W / 2 ? -1 : 1;
       const pushDist = (pushDir < 0 ? overlapLeft : overlapRight) + 2;
       p.x += pushDir * pushDist;
-      if (level.freefall) {
+      if (level.freefall || level.doodle) {
         p.x = Math.max(6, Math.min(level.shaftWidth - p.w - 6, p.x));
       } else {
         p.x = Math.max(0, Math.min(level.width - p.w, p.x));

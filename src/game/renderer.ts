@@ -1,6 +1,8 @@
 import { ActionFrames, drawPlaceholderCharacter, getTintedActionFrames } from './sprites';
 import {
   Coin,
+  DoodleHazard,
+  DoodlePlatform,
   FallingBlock,
   MovingPlatform,
   PLAYER_HITBOX_H,
@@ -807,7 +809,8 @@ function drawFreefallCheckpoint(
   ctx: CanvasRenderingContext2D,
   shaftWidth: number,
   y: number,
-  active: boolean
+  active: boolean,
+  labelText = 'CHECKPOINT'
 ): void {
   ctx.save();
   ctx.strokeStyle = active ? '#38bdf8' : 'rgba(255,255,255,0.65)';
@@ -821,7 +824,7 @@ function drawFreefallCheckpoint(
 
   ctx.fillStyle = active ? '#0284c7' : 'rgba(15,23,42,0.78)';
   ctx.beginPath();
-  ctx.roundRect(shaftWidth / 2 - 64, y - 14, 128, 28, 8);
+  ctx.roundRect(shaftWidth / 2 - 74, y - 14, 148, 28, 8);
   ctx.fill();
   ctx.strokeStyle = active ? '#bae6fd' : '#cbd5e1';
   ctx.lineWidth = 2;
@@ -831,7 +834,350 @@ function drawFreefallCheckpoint(
   ctx.font = '700 12px Fredoka, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(active ? 'CHECKPOINT ✓' : 'CHECKPOINT', shaftWidth / 2, y + 1);
+  ctx.fillText(active ? `${labelText} ✓` : labelText, shaftWidth / 2, y + 1);
+  ctx.restore();
+}
+
+// ── World 4: Doodle Jump Notebook Graph-Paper Renderer ───────────────────────
+
+function drawDoodleBackground(
+  ctx: CanvasRenderingContext2D,
+  camY: number,
+  worldViewW: number,
+  worldViewH: number,
+  shaftWidth: number,
+  paperMid: string,
+  paperBot: string,
+  gridColor: string,
+  marginColor: string,
+  accentColor: string
+): void {
+  const shaftLeft = (worldViewW - shaftWidth) / 2;
+  const shaftRight = shaftLeft + shaftWidth;
+  const isDarkPaper = paperMid.startsWith('#1') || paperMid.startsWith('#2') || paperMid.startsWith('#0');
+
+  // Outer desk margin background framing the notebook column cleanly
+  ctx.fillStyle = marginColor;
+  ctx.fillRect(0, 0, worldViewW, worldViewH);
+
+  // Subtle paper sheet shadow under the notebook column
+  ctx.fillStyle = isDarkPaper ? 'rgba(0,0,0,0.45)' : 'rgba(43,33,24,0.16)';
+  ctx.fillRect(shaftLeft + 7, 0, shaftWidth, worldViewH);
+
+  // Main notebook graph paper gradient
+  const paper = ctx.createLinearGradient(0, 0, 0, worldViewH);
+  paper.addColorStop(0, paperMid);
+  paper.addColorStop(1, paperBot);
+  ctx.fillStyle = paper;
+  ctx.fillRect(shaftLeft, 0, shaftWidth, worldViewH);
+
+  // Crisp ruled square graph grid scrolling vertically with camera
+  const cell = 28;
+  const offsetY = ((camY % cell) + cell) % cell;
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = shaftLeft; x <= shaftRight; x += cell) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, worldViewH);
+  }
+  for (let y = -offsetY; y <= worldViewH + cell; y += cell) {
+    ctx.moveTo(shaftLeft, y);
+    ctx.lineTo(shaftRight, y);
+  }
+  ctx.stroke();
+
+  // Classic faint vertical red notebook margin line
+  ctx.strokeStyle = isDarkPaper ? 'rgba(248,113,113,0.28)' : 'rgba(239,68,68,0.34)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(shaftLeft + 36, 0);
+  ctx.lineTo(shaftLeft + 36, worldViewH);
+  ctx.stroke();
+
+  // Spiral notebook binder holes along left margin
+  const holeSpacing = 62;
+  const holeOffset = ((camY % holeSpacing) + holeSpacing) % holeSpacing;
+  for (let y = -holeOffset; y < worldViewH + holeSpacing; y += holeSpacing) {
+    ctx.fillStyle = marginColor;
+    ctx.strokeStyle = isDarkPaper ? 'rgba(148,163,184,0.35)' : 'rgba(43,33,24,0.25)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(shaftLeft + 15, y, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Faint hand-drawn ink edge border framing the playable wrap-around shaft
+  ctx.strokeStyle = isDarkPaper ? 'rgba(255,255,255,0.22)' : 'rgba(43,33,24,0.45)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(shaftLeft, 0);
+  ctx.lineTo(shaftLeft, worldViewH);
+  ctx.moveTo(shaftRight, 0);
+  ctx.lineTo(shaftRight, worldViewH);
+  ctx.stroke();
+
+  // Subtle decorative upward ink arrows along outer margins on wide viewports
+  if (shaftLeft > 70) {
+    ctx.save();
+    ctx.fillStyle = accentColor;
+    ctx.globalAlpha = 0.28;
+    ctx.font = '700 22px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    const arrowSpacing = 170;
+    const aOff = ((camY * 0.45) % arrowSpacing + arrowSpacing) % arrowSpacing;
+    for (let y = -aOff; y < worldViewH + arrowSpacing; y += arrowSpacing) {
+      ctx.fillText('↑', shaftLeft * 0.5, y);
+      ctx.fillText('↑', shaftRight + (worldViewW - shaftRight) * 0.5, y + 60);
+    }
+    ctx.restore();
+  }
+}
+
+function drawDoodlePlatform(
+  ctx: CanvasRenderingContext2D,
+  dp: DoodlePlatform,
+  time: number
+): void {
+  if (dp.vanished) return;
+  const { x, y, w, h, kind } = dp;
+
+  // Faint horizontal travel rail for moving blue platforms
+  if (kind === 'moving' && dp.moveAmpX !== 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(2,132,199,0.28)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(dp.origX - dp.moveAmpX + w / 2, y + h / 2);
+    ctx.lineTo(dp.origX + dp.moveAmpX + w / 2, y + h / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  if (dp.broken) {
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate(Math.min(0.65, dp.breakTimer * 2.4));
+    ctx.globalAlpha = Math.max(0.15, 1 - dp.breakTimer * 1.4);
+    ctx.translate(-(x + w / 2), -(y + h / 2));
+  }
+
+  // Offset comic ink shadow for tactile sketchbook pop
+  if (kind !== 'vanish') {
+    ctx.fillStyle = 'rgba(43,33,24,0.18)';
+    ctx.beginPath();
+    ctx.roundRect(x + 2, y + 3, w, h, 8);
+    ctx.fill();
+  }
+
+  if (kind === 'normal' || kind === 'spring') {
+    ctx.fillStyle = '#5ed138';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fill();
+    ctx.fillStyle = '#a3e635';
+    ctx.beginPath();
+    ctx.roundRect(x + 4, y + 3, w - 8, 5, 3);
+    ctx.fill();
+    ctx.stroke();
+  } else if (kind === 'moving') {
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#0c4a6e';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fill();
+    ctx.fillStyle = '#bae6fd';
+    ctx.beginPath();
+    ctx.roundRect(x + 4, y + 3, w - 8, 5, 3);
+    ctx.fill();
+    ctx.stroke();
+  } else if (kind === 'breakable') {
+    ctx.fillStyle = '#a16207';
+    ctx.strokeStyle = '#29150b';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 7);
+    ctx.fill();
+    ctx.stroke();
+    // Crisp jagged center crack signaling fragile cardboard!
+    ctx.strokeStyle = '#29150b';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.45, y + 2);
+    ctx.lineTo(x + w * 0.54, y + h * 0.48);
+    ctx.lineTo(x + w * 0.43, y + h * 0.72);
+    ctx.lineTo(x + w * 0.52, y + h - 2);
+    ctx.stroke();
+  } else if (kind === 'vanish') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (kind === 'trampoline') {
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y - 2, w, h + 2, 9);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(x + 10, y, w - 20, 6);
+    ctx.stroke();
+    // Cute upward chevron mark
+    ctx.fillStyle = '#b91c1c';
+    ctx.font = '700 12px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('▲▲', x + w / 2, y + h * 0.55);
+  } else if (kind === 'spike') {
+    ctx.fillStyle = '#b91c1c';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 2, w, h - 2, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Sharp metallic ink spikes along top
+    const count = Math.max(4, Math.floor(w / 14));
+    const sw = (w - 8) / count;
+    for (let i = 0; i < count; i++) {
+      const sx = x + 4 + i * sw;
+      ctx.beginPath();
+      ctx.moveTo(sx, y + 3);
+      ctx.lineTo(sx + sw / 2, y - 10);
+      ctx.lineTo(sx + sw, y + 3);
+      ctx.closePath();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Coiled spring sitting atop spring pads!
+  if (kind === 'spring') {
+    const cx = x + w / 2;
+    const stretch = dp.springAnim > 0 ? 1 + Math.sin(dp.springAnim * Math.PI) * 0.85 : 1;
+    const springH = 14 * stretch;
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, y);
+    ctx.lineTo(cx + 10, y - springH * 0.33);
+    ctx.lineTo(cx - 10, y - springH * 0.66);
+    ctx.lineTo(cx + 10, y - springH);
+    ctx.stroke();
+    // Red bounce cap
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.roundRect(cx - 13, y - springH - 6, 26, 7, 3);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+  void time;
+}
+
+function drawDoodleHazard(
+  ctx: CanvasRenderingContext2D,
+  dh: DoodleHazard,
+  time: number
+): void {
+  const pulse = 1 + Math.sin(time * 6 + dh.id) * 0.06;
+  ctx.save();
+  ctx.translate(dh.x, dh.y);
+  ctx.scale(pulse, pulse);
+
+  // Subtle dashed motion hint
+  if (dh.moveAmpX !== 0) {
+    ctx.save();
+    ctx.scale(1 / pulse, 1 / pulse);
+    ctx.strokeStyle = 'rgba(220,38,38,0.25)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(dh.origX - dh.x - dh.moveAmpX, 0);
+    ctx.lineTo(dh.origX - dh.x + dh.moveAmpX, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Hand-drawn spiky doodle mine star
+  const spikes = 8;
+  ctx.fillStyle = '#ef4444';
+  ctx.strokeStyle = '#1f2937';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i++) {
+    const angle = (i * Math.PI) / spikes + time * 0.8;
+    const rad = i % 2 === 0 ? dh.r + 7 : dh.r - 2;
+    const px = Math.cos(angle) * rad;
+    const py = Math.sin(angle) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Googly cartoon eyes
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(-6, -2, 5, 0, Math.PI * 2);
+  ctx.arc(6, -2, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(-5, -1, 2.2, 0, Math.PI * 2);
+  ctx.arc(5, -1, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDoodleCheckpoint(
+  ctx: CanvasRenderingContext2D,
+  shaftWidth: number,
+  y: number,
+  active: boolean,
+  labelText: string,
+  isDarkPaper: boolean
+): void {
+  ctx.save();
+  ctx.strokeStyle = active ? '#0284c7' : isDarkPaper ? 'rgba(255,255,255,0.45)' : 'rgba(43,33,24,0.4)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.moveTo(42, y - 3);
+  ctx.lineTo(shaftWidth - 10, y - 3);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = active ? '#0284c7' : '#fff9eb';
+  ctx.strokeStyle = '#1f2937';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(shaftWidth - 156, y - 28, 144, 22, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = active ? '#ffffff' : '#1f2937';
+  ctx.font = '700 11px Fredoka, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(active ? `${labelText} ✓` : labelText, shaftWidth - 84, y - 16.5);
   ctx.restore();
 }
 
@@ -1263,6 +1609,230 @@ export function renderWorld(
 ): void {
   const { level } = world;
 
+  // World 4 Doodle Jump vertical ascending graph-paper notebook renderer!
+  if (level.doodle) {
+    const scale = Math.min(viewH / WORLD_HEIGHT, viewW / (level.shaftWidth + 16));
+    const worldViewW = viewW / scale;
+    const worldViewH = viewH / scale;
+    const shaftLeft = (worldViewW - level.shaftWidth) / 2;
+    const theme = level.theme;
+    const isDarkPaper =
+      theme.skyMid.startsWith('#1') ||
+      theme.skyMid.startsWith('#2') ||
+      theme.skyMid.startsWith('#0');
+
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    drawDoodleBackground(
+      ctx,
+      world.cameraY,
+      worldViewW,
+      worldViewH,
+      level.shaftWidth,
+      theme.skyMid,
+      theme.skyBot,
+      theme.hillLight,
+      theme.hillDark,
+      theme.skyTop
+    );
+
+    const shakeAmt = world.shakeTrauma * world.shakeTrauma * 12;
+    const shakeX = (Math.random() * 2 - 1) * shakeAmt;
+    const shakeY = (Math.random() * 2 - 1) * shakeAmt;
+
+    ctx.save();
+    ctx.translate(Math.round(shaftLeft + shakeX), -Math.round(world.cameraY + shakeY));
+
+    const minVisY = world.cameraY - 160;
+    const maxVisY = world.cameraY + worldViewH + 160;
+
+    // Checkered finish strip atop the summit terrace
+    if (level.goal.y > minVisY - 200 && level.goal.y < maxVisY + 120) {
+      const sq = 16;
+      const cols = Math.ceil(level.shaftWidth / sq);
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = c % 2 === 0 ? '#1f2937' : '#ffffff';
+        ctx.fillRect(c * sq, level.goal.y - sq, sq, sq);
+        ctx.fillStyle = c % 2 === 1 ? '#1f2937' : '#ffffff';
+        ctx.fillRect(c * sq, level.goal.y - sq * 2, sq, sq);
+      }
+      drawGoalFlag(ctx, level.goal.x, level.goal.y, level.goal.poleHeight, level.goal.wavePhase);
+    }
+
+    // All ordered checkpoint banners (1 easy / 2 normal / 3 max)
+    const dCps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+    for (let i = 0; i < dCps.length; i++) {
+      const cp = dCps[i];
+      if (cp.y > minVisY && cp.y < maxVisY) {
+        const label = dCps.length > 1 ? `CHECKPOINT ${i + 1}/${dCps.length}` : 'CHECKPOINT';
+        drawDoodleCheckpoint(ctx, level.shaftWidth, cp.y, cp.activated, label, isDarkPaper);
+      }
+    }
+
+    // Hand-drawn chalk X death markers
+    ctx.save();
+    ctx.strokeStyle = isDarkPaper ? 'rgba(255,255,255,0.65)' : 'rgba(220,38,38,0.65)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (const dm of world.deathMarkers) {
+      if (dm.y < minVisY || dm.y > maxVisY) continue;
+      ctx.beginPath();
+      ctx.moveTo(dm.x - 6, dm.y - 6);
+      ctx.lineTo(dm.x + 6, dm.y + 6);
+      ctx.moveTo(dm.x + 6, dm.y - 6);
+      ctx.lineTo(dm.x - 6, dm.y + 6);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Signposts
+    for (const sign of level.signs) {
+      if (sign.y > minVisY && sign.y < maxVisY) {
+        drawSignpost(ctx, sign.x, sign.y, sign.text);
+      }
+    }
+
+    // Doodle platforms
+    for (const dp of level.doodlePlatforms) {
+      if (dp.y + 40 < minVisY || dp.y - 40 > maxVisY) continue;
+      drawDoodlePlatform(ctx, dp, time);
+    }
+
+    // Coins & -1 mercy stars
+    for (const c of level.coins) {
+      if (c.y + c.r < minVisY || c.y - c.r > maxVisY) continue;
+      drawCoin(ctx, c, time);
+    }
+
+    // Hovering spiked doodle mine hazards
+    for (const dh of level.doodleHazards) {
+      if (dh.y + 40 < minVisY || dh.y - 40 > maxVisY) continue;
+      drawDoodleHazard(ctx, dh, time);
+    }
+
+    // Remote P2P friends climbing in the same notebook tower
+    const remotes = resources.remotePlayers;
+    if (remotes && remotes.length > 0) {
+      for (const rp of remotes) {
+        if (rp.levelIndex !== level.index) continue;
+        if (rp.y + 80 < minVisY || rp.y - 80 > maxVisY) continue;
+        drawRemotePlayer(ctx, rp, resources);
+      }
+    }
+
+    // Clip wrapping ghost draws cleanly to the notebook column
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, minVisY, level.shaftWidth, maxVisY - minVisY);
+    ctx.clip();
+    drawPlayer(ctx, world, resources);
+    // Ghost duplicate near left/right edge for silky smooth wrap-around!
+    if (world.player.x < 32) {
+      ctx.save();
+      ctx.translate(level.shaftWidth, 0);
+      drawPlayer(ctx, world, resources);
+      ctx.restore();
+    } else if (world.player.x + world.player.w > level.shaftWidth - 32) {
+      ctx.save();
+      ctx.translate(-level.shaftWidth, 0);
+      drawPlayer(ctx, world, resources);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Pooled burst particles
+    for (let i = 0; i < world.particles.length; i++) {
+      const pt = world.particles[i];
+      if (!pt.active) continue;
+      const alpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (pt.shape === 'circle') {
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size * (0.6 + alpha * 0.4), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = pt.color;
+        const sz = pt.size * (0.5 + alpha * 0.5);
+        ctx.fillRect(pt.x - sz / 2, pt.y - sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // Floating sarcastic quips & popups
+    for (const ft of world.floatingTexts) {
+      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 18px Fredoka, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(24,24,34,0.92)';
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Off-screen vertical edge markers for P2P friends in Doodle tower
+    if (remotes && remotes.length > 0) {
+      let topIdx = 0;
+      let botIdx = 0;
+      for (const rp of remotes) {
+        if (rp.levelIndex !== level.index) continue;
+        const sy = rp.y - world.cameraY;
+        if (sy < 0) {
+          const ex = shaftLeft + level.shaftWidth / 2;
+          const ey = 74 + topIdx * 24;
+          topIdx++;
+          const text = `▲ ${rp.name} ${rp.progressPct}%`;
+          ctx.save();
+          ctx.font = '700 12px Fredoka, sans-serif';
+          const w = ctx.measureText(text).width + 14;
+          ctx.fillStyle = 'rgba(24,24,34,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(ex - w / 2, ey, w, 20, 6);
+          ctx.fill();
+          ctx.strokeStyle = rp.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = rp.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, ex, ey + 10);
+          ctx.restore();
+        } else if (sy > worldViewH) {
+          const ex = shaftLeft + level.shaftWidth / 2;
+          const ey = worldViewH - 36 - botIdx * 24;
+          botIdx++;
+          const text = `▼ ${rp.name} ${rp.progressPct}%`;
+          ctx.save();
+          ctx.font = '700 12px Fredoka, sans-serif';
+          const w = ctx.measureText(text).width + 14;
+          ctx.fillStyle = 'rgba(24,24,34,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(ex - w / 2, ey, w, 20, 6);
+          ctx.fill();
+          ctx.strokeStyle = rp.color;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = rp.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, ex, ey + 10);
+          ctx.restore();
+        }
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
+
   // World 3 vertical free-fall renderer (auto-fits shaft width on narrow mobile viewports!)
   if (level.freefall) {
     const scale = Math.min(viewH / WORLD_HEIGHT, viewW / (level.shaftWidth + 16));
@@ -1302,9 +1872,14 @@ export function renderWorld(
     const minVisY = world.cameraY - 140;
     const maxVisY = world.cameraY + worldViewH + 140;
 
-    // Subtle mid-shaft checkpoint banner
-    if (level.checkpoint.y > minVisY && level.checkpoint.y < maxVisY) {
-      drawFreefallCheckpoint(ctx, level.shaftWidth, level.checkpoint.y, level.checkpoint.activated);
+    // All free-fall checkpoint banners (1 easy / 2 normal / 3 max)
+    const ffCps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+    for (let i = 0; i < ffCps.length; i++) {
+      const cp = ffCps[i];
+      if (cp.y > minVisY && cp.y < maxVisY) {
+        const label = ffCps.length > 1 ? `CHECKPOINT ${i + 1}/${ffCps.length}` : 'CHECKPOINT';
+        drawFreefallCheckpoint(ctx, level.shaftWidth, cp.y, cp.activated, label);
+      }
     }
 
     // Chalk X death markers
@@ -1545,9 +2120,12 @@ export function renderWorld(
     drawFallingBlock(ctx, fb, time);
   }
 
-  // Checkpoint & Goal Flag
-  if (level.checkpoint.x > minVisX && level.checkpoint.x < maxVisX) {
-    drawCheckpoint(ctx, level.checkpoint.x, level.checkpoint.y, level.checkpoint.activated, time);
+  // Checkpoints (1 easy / 2 normal / 3 max) & Goal Flag
+  const horizCps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  for (const cp of horizCps) {
+    if (cp.x > minVisX && cp.x < maxVisX) {
+      drawCheckpoint(ctx, cp.x, cp.y, cp.activated, time);
+    }
   }
   if (level.goal.x > minVisX - 80 && level.goal.x < maxVisX + 80) {
     drawGoalFlag(ctx, level.goal.x, level.goal.y, level.goal.poleHeight, level.goal.wavePhase);

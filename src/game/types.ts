@@ -10,6 +10,19 @@ export const FREEFALL_DECEL = 2600;
 export const FREEFALL_BRAKE_MULT = 0.56;
 export const FREEFALL_DIVE_MULT = 1.48;
 
+// World 4 Doodle Jump vertical ascending physics constants
+export const DOODLE_SHAFT_WIDTH = 560; // Classic crisp portrait notebook tower width
+export const DOODLE_MOVE_SPEED = 415;
+export const DOODLE_ACCEL = 3500;
+export const DOODLE_DECEL = 2500;
+export const DOODLE_GRAVITY_UP = 1520;
+export const DOODLE_GRAVITY_DOWN = 1760;
+export const DOODLE_BOUNCE_VY = -690; // ~156px max jump apex (spine gaps kept <= 118px!)
+export const DOODLE_TRAMPOLINE_VY = -900; // ~266px high bounce
+export const DOODLE_SPRING_VY = -1045; // ~359px super spring launch
+export const DOODLE_MAX_FALL_SPEED = 820;
+export const DOODLE_FAST_FALL_MULT = 1.38;
+
 // Player physics constants
 export const PLAYER_VISUAL_W = 54;
 export const PLAYER_VISUAL_H = 66;
@@ -140,6 +153,47 @@ export interface SpikeBlock {
   trollProgress?: number;
 }
 
+export type DoodlePlatformKind =
+  | 'normal'
+  | 'moving'
+  | 'breakable'
+  | 'vanish'
+  | 'spring'
+  | 'trampoline'
+  | 'spike';
+
+export interface DoodlePlatform {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  origX: number;
+  origY: number;
+  kind: DoodlePlatformKind;
+  moveAmpX: number;
+  moveSpeed: number;
+  movePhase: number;
+  // Runtime states (reset cleanly on respawn)
+  broken: boolean;
+  breakTimer: number;
+  fallVy: number;
+  vanished: boolean;
+  springAnim: number; // 0..1 bounce compression flash
+}
+
+export interface DoodleHazard {
+  id: number;
+  x: number;
+  y: number;
+  origX: number;
+  origY: number;
+  r: number;
+  moveAmpX: number;
+  moveSpeed: number;
+  movePhase: number;
+}
+
 export interface Coin {
   id: number;
   x: number;
@@ -247,6 +301,7 @@ export type GameEventType =
   | 'blockLand'
   | 'platformDodge'
   | 'checkpoint'
+  | 'springBounce'
   | 'death'
   | 'victory';
 
@@ -282,7 +337,8 @@ export interface LevelData {
   scrollSpeed: number; // px/s (0 = no forced scroll)
   freefall: boolean;
   fallSpeed: number; // px/s vertical descent speed (World 3)
-  shaftWidth: number; // Used for free-fall vertical shafts
+  doodle: boolean; // Vertical auto-bounce notebook tower (World 4)
+  shaftWidth: number; // Used for free-fall & doodle vertical shafts
   width: number;
   height: number;
   spawnX: number;
@@ -290,11 +346,14 @@ export interface LevelData {
   tiles: Tile[];
   spikes: Spike[];
   spikeBlocks: SpikeBlock[];
+  doodlePlatforms: DoodlePlatform[];
+  doodleHazards: DoodleHazard[];
   fallingBlocks: FallingBlock[];
   platforms: MovingPlatform[];
   coins: Coin[];
   signs: Signpost[];
-  checkpoint: Checkpoint;
+  checkpoint: Checkpoint; // Primary/mid checkpoint (kept for compat)
+  checkpoints: Checkpoint[]; // Ordered list of all checkpoints (1 easy, 2 normal, 3 max)
   goal: GoalFlag;
 }
 
@@ -321,6 +380,7 @@ export interface WorldState {
   floatingTexts: FloatingText[];
   particles: Particle[];
   events: GameEvent[];
+  activeCheckpointIndex: number; // -1 = none, else furthest activated checkpoint index
   checkpointReached: boolean;
   bestTime: number | null;
 }
@@ -333,6 +393,7 @@ export interface HudSnapshot {
   levelDifficulty: string;
   isUnderground: boolean;
   isFreefall: boolean;
+  isDoodle: boolean;
   scrollSpeed: number;
   fallSpeed: number;
   chaseClose: boolean;
@@ -344,6 +405,8 @@ export interface HudSnapshot {
   coinsCollected: number;
   trapsTriggered: number;
   checkpointReached: boolean;
+  checkpointsActivated: number;
+  checkpointsTotal: number;
   lastQuip: string;
   quipVisible: boolean;
   bestTime: number | null;

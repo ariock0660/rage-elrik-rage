@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Flame, Wind, X } from 'lucide-react';
+import { ArrowUp, Check, Flame, Wind, X } from 'lucide-react';
 import { LEVEL_METAS, LevelMeta, getEffectiveSpeed } from '../game/level';
 import { Difficulty } from '../game/types';
 import { DifficultySelector } from './DifficultySelector';
@@ -27,9 +27,10 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
 }) => {
   if (!open) return null;
 
-  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground && !m.freefall);
+  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground && !m.freefall && !m.doodle);
   const undergroundLevels = LEVEL_METAS.filter((m) => m.underground);
   const freefallLevels = LEVEL_METAS.filter((m) => m.freefall);
+  const doodleLevels = LEVEL_METAS.filter((m) => m.doodle);
 
   const renderGrid = (levels: LevelMeta[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -47,6 +48,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 ? 'bg-[#fde047] hover:bg-[#facc15]'
                 : done
                 ? 'bg-[#dcfce7] hover:bg-[#bbf7d0]'
+                : meta.doodle
+                ? 'bg-[#ecfccb] hover:bg-[#d9f99d]'
                 : meta.freefall
                 ? 'bg-[#e0f2fe] hover:bg-[#bae6fd]'
                 : meta.underground
@@ -69,6 +72,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 <Flame className="w-4 h-4 text-[#ea580c] shrink-0" aria-hidden="true" />
               ) : meta.freefall ? (
                 <Wind className="w-4 h-4 text-[#0284c7] shrink-0" aria-hidden="true" />
+              ) : meta.doodle ? (
+                <ArrowUp className="w-4 h-4 text-[#16a34a] shrink-0 stroke-[2.5]" aria-hidden="true" />
               ) : null}
             </div>
 
@@ -90,6 +95,10 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
               ) : meta.fallSpeed ? (
                 <div className="text-[10px] font-mono-num font-semibold text-[#0369a1] mt-0.5">
                   ↓ {getEffectiveSpeed(meta.fallSpeed, difficulty, 'fall')} px/s
+                </div>
+              ) : meta.doodle ? (
+                <div className="text-[10px] font-mono-num font-semibold text-[#15803d] mt-0.5">
+                  ↑ {Math.round((meta.doodleHeight ?? 3600) / 100)} m
                 </div>
               ) : null}
             </div>
@@ -161,6 +170,14 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
               Monde 3 · Chute libre · Blocs pic (21–30)
             </h3>
             {renderGrid(freefallLevels)}
+          </div>
+
+          <div>
+            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#15803d] mb-2 inline-flex items-center gap-1.5">
+              <ArrowUp className="w-3.5 h-3.5 stroke-[2.5]" />
+              Monde 4 · Doodle Jump · Ascension (31–40)
+            </h3>
+            {renderGrid(doodleLevels)}
           </div>
         </div>
       </div>

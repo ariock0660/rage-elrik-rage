@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Flag,
   Flame,
   Gamepad2,
   LayoutGrid,
@@ -848,6 +850,18 @@ export default function App() {
         const progressPct =
           world.mode === 'victory'
             ? 100
+            : world.level.doodle
+            ? Math.max(
+                0,
+                Math.min(
+                  99,
+                  Math.round(
+                    ((world.level.spawnY - world.player.y) /
+                      Math.max(1, world.level.spawnY - world.level.goal.y)) *
+                      100
+                  )
+                )
+              )
             : world.level.freefall
             ? Math.max(
                 0,
@@ -989,6 +1003,7 @@ export default function App() {
                     />
                   )}
                   {hud.isFreefall && <Wind className="w-3 h-3 text-[#7dd3fc]" />}
+                  {hud.isDoodle && <ArrowUp className="w-3 h-3 text-[#86efac] stroke-[3]" />}
                   <span>
                     Niveau {hud.levelIndex + 1}/{LEVEL_COUNT}
                   </span>
@@ -1009,7 +1024,7 @@ export default function App() {
 
               <div className="hidden lg:block w-28">
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase text-white hud-text-stroke-sm leading-none mb-1">
-                  <span>{hud.isFreefall ? 'Chute' : 'Drapeau'}</span>
+                  <span>{hud.isDoodle ? 'Hauteur' : hud.isFreefall ? 'Chute' : 'Drapeau'}</span>
                   <span className="font-mono-num">{hud.progressPct}%</span>
                 </div>
                 <div className="h-3 rounded-full bg-[#1e293b]/80 border-2 border-[#181822] overflow-hidden">
@@ -1019,6 +1034,17 @@ export default function App() {
                   />
                 </div>
               </div>
+
+              {hud.checkpointsTotal > 1 && (
+                <div
+                  data-testid="checkpoint-counter"
+                  className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-md bg-[#181822]/70 border border-white/30 text-white text-[11px] font-bold font-mono-num"
+                  title="Checkpoints atteints"
+                >
+                  <Flag className="w-3 h-3 text-[#38bdf8]" />
+                  {hud.checkpointsActivated}/{hud.checkpointsTotal}
+                </div>
+              )}
             </div>
 
             {/* Top-center sarcastic death quip */}
@@ -1247,27 +1273,29 @@ export default function App() {
                 <ChevronRight className="w-7 h-7" />
               </button>
             </div>
-            <button
-              type="button"
-              aria-label={hud.isFreefall ? 'Freiner la chute' : 'Sauter'}
-              onPointerDown={() => {
-                audioRef.current.unlock();
-                touchRef.current.jump = true;
-                touchRef.current.jumpJust = true;
-              }}
-              onPointerUp={() => {
-                touchRef.current.jump = false;
-              }}
-              onPointerLeave={() => {
-                touchRef.current.jump = false;
-              }}
-              onPointerCancel={() => {
-                touchRef.current.jump = false;
-              }}
-              className="arcade-btn px-6 h-14 rounded-xl bg-[#f59e0b] text-[#2b2118] font-display text-lg font-bold"
-            >
-              {hud.isFreefall ? 'Frein' : 'Saut'}
-            </button>
+            {!hud.isDoodle && (
+              <button
+                type="button"
+                aria-label={hud.isFreefall ? 'Freiner la chute' : 'Sauter'}
+                onPointerDown={() => {
+                  audioRef.current.unlock();
+                  touchRef.current.jump = true;
+                  touchRef.current.jumpJust = true;
+                }}
+                onPointerUp={() => {
+                  touchRef.current.jump = false;
+                }}
+                onPointerLeave={() => {
+                  touchRef.current.jump = false;
+                }}
+                onPointerCancel={() => {
+                  touchRef.current.jump = false;
+                }}
+                className="arcade-btn px-6 h-14 rounded-xl bg-[#f59e0b] text-[#2b2118] font-display text-lg font-bold"
+              >
+                {hud.isFreefall ? 'Frein' : 'Saut'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1542,6 +1570,8 @@ export default function App() {
                   ? 'Monde 1 terminé ! Les 10 niveaux sous-terrains en auto-scroll t’attendent.'
                   : hud.levelIndex === 19
                   ? 'Monde 2 terminé ! Place au Monde 3 : Chute libre entre les blocs pic !'
+                  : hud.levelIndex === 29
+                  ? 'Monde 3 terminé ! Place au Monde 4 : Ascension style Doodle Jump !'
                   : hud.displayDeaths <= 0
                   ? 'Score parfait ! Prêt pour la suite ?'
                   : `${hud.levelName} vaincu — le prochain pique davantage.`
