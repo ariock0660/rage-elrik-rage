@@ -51,6 +51,17 @@ export const SKID_DURATION = 0.34;
 export const TURN_DURATION = 0.24;
 export const RESPAWN_DELAY = 0.52;
 
+// Coin utility: every 10 coins grants a Golden Shield; persistent bank unlocks perks
+export const COIN_SHIELD_COST = 10;
+export const MAX_SHIELD_CHARGES = 3;
+export const SHIELD_INVULN_DURATION = 1.25;
+export type CoinPerkId = 'shield' | 'mercy' | 'boost';
+export const SHOP_PRICES: Record<CoinPerkId, number> = {
+  shield: 20,
+  mercy: 15,
+  boost: 30,
+};
+
 export type GameMode = 'title' | 'playing' | 'paused' | 'victory';
 
 export type Difficulty = 'easy' | 'normal' | 'max';
@@ -280,6 +291,7 @@ export interface Player {
   deathVx: number;
   deathRot: number;
   aliveTime: number;
+  invulnTimer: number; // Brief golden shield grace period after absorbing a fatal hit
   // Previous step state for jump-cut & platform carry
   prevJumpHeld: boolean;
   justUsedDoubleJump: boolean;
@@ -302,6 +314,9 @@ export type GameEventType =
   | 'platformDodge'
   | 'checkpoint'
   | 'springBounce'
+  | 'shieldGain'
+  | 'shieldBreak'
+  | 'perkBuy'
   | 'death'
   | 'victory';
 
@@ -367,6 +382,11 @@ export interface WorldState {
   mercyBonus: number; // Subtracted from displayed deaths (can go negative!)
   elapsedTime: number;
   coinsCollected: number;
+  newCoinsEarned: number; // Unbanked unique coins collected since last HUD bank flush
+  earnedCoinIds: Set<number>; // Prevents infinite coin-bank farming after respawn
+  shieldCharges: number; // Absorbs fatal hits (auto-earned every 10 coins or bought)
+  shieldProgress: number; // 0..COIN_SHIELD_COST-1 progress toward next free shield
+  speedBoostActive: boolean; // +18% movement & air steering boost for current level
   trapsTriggered: number;
   cameraX: number;
   cameraY: number;
@@ -403,6 +423,12 @@ export interface HudSnapshot {
   elapsedTime: number;
   progressPct: number;
   coinsCollected: number;
+  newCoinsEarned: number;
+  shieldCharges: number;
+  shieldProgress: number;
+  shieldProgressMax: number;
+  speedBoostActive: boolean;
+  invulnActive: boolean;
   trapsTriggered: number;
   checkpointReached: boolean;
   checkpointsActivated: number;
@@ -450,6 +476,7 @@ export const OUTFIT_COLORS: OutfitColorOption[] = [
 
 export type MpRole = 'none' | 'host' | 'guest';
 export type MpConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
+export type MpProgressionMode = 'sequential' | 'random';
 
 export interface MpPlayerInfo {
   id: string;

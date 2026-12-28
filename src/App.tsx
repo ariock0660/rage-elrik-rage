@@ -3,14 +3,19 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Coins,
+  Feather,
   Flag,
   Flame,
   Gamepad2,
   LayoutGrid,
+  ListOrdered,
   Music,
   Pause,
   Play,
   RotateCcw,
+  Shield,
+  Shuffle,
   Skull,
   Trophy,
   Users,
@@ -18,6 +23,7 @@ import {
   VolumeX,
   Wind,
 } from 'lucide-react';
+import { CoinShopModal } from './components/CoinShopModal';
 import { DifficultySelector } from './components/DifficultySelector';
 import { GamepadModal } from './components/GamepadModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
@@ -44,6 +50,7 @@ import {
 } from './game/multiplayer';
 import { MUSIC_TRACKS, MusicPlayer } from './game/music';
 import {
+  applyCoinPerk,
   createInitialWorld,
   getHudSnapshot,
   loadLevelIntoWorld,
@@ -59,9 +66,11 @@ import {
   loadValkyrieSprites,
 } from './game/sprites';
 import {
+  CoinPerkId,
   Difficulty,
   HudSnapshot,
   InputState,
+  MpProgressionMode,
   OUTFIT_COLORS,
   OutfitColorOption,
   SpritesheetConfig,
@@ -75,6 +84,33 @@ const MUSIC_MUTED_KEY = 'rage_elrik_rage_music_muted_v1';
 const DIFFICULTY_KEY = 'rage_elrik_rage_difficulty_v1';
 const OUTFIT_KEY = 'rage_elrik_rage_outfit_v1';
 const MP_COLLISIONS_KEY = 'rage_elrik_rage_mp_collisions_v1';
+const MP_PROGRESSION_KEY = 'rage_elrik_rage_mp_progression_v1';
+const COIN_BANK_KEY = 'rage_elrik_rage_coins_v1';
+
+function loadCoinBank(): number {
+  try {
+    const raw = Number(localStorage.getItem(COIN_BANK_KEY));
+    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCoinBank(coins: number): void {
+  try {
+    localStorage.setItem(COIN_BANK_KEY, String(Math.max(0, Math.floor(coins))));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadMpProgressionPref(): MpProgressionMode {
+  try {
+    return localStorage.getItem(MP_PROGRESSION_KEY) === 'random' ? 'random' : 'sequential';
+  } catch {
+    return 'sequential';
+  }
+}
 
 function loadOutfitId(): string {
   try {
@@ -138,6 +174,10 @@ function makeInitialMpSnapshot(): MpSnapshot {
     localTintHex: null,
     collisionsEnabled: false,
     difficulty: 'max',
+    progressionMode: loadMpProgressionPref(),
+    pendingNextLevelIndex: null,
+    pendingWinnerName: null,
+    pendingAdvanceAt: null,
     roster: [],
     error: null,
     lastNotice: null,
@@ -239,6 +279,11 @@ export default function App() {
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [gamepadOpen, setGamepadOpen] = useState(false);
   const [mpOpen, setMpOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shopFeedback, setShopFeedback] = useState<string | null>(null);
+  const [coinBank, setCoinBank] = useState<number>(loadCoinBank);
+  const coinBankRef = useRef<number>(coinBank);
+  coinBankRef.current = coinBank;
   const [mpName, setMpName] = useState<string>(loadMpName);
   const [outfitId, setOutfitId] = useState<string>(loadOutfitId);
   const outfitRef = useRef<OutfitColorOption>(getOutfitOption(outfitId));
@@ -246,14 +291,18 @@ export default function App() {
   const [mpCollisionsPref, setMpCollisionsPref] = useState<boolean>(loadMpCollisionsPref);
   const mpCollisionsPrefRef = useRef<boolean>(mpCollisionsPref);
   mpCollisionsPrefRef.current = mpCollisionsPref;
+  const [mpProgressionPref, setMpProgressionPref] = useState<MpProgressionMode>(loadMpProgressionPref);
+  const mpProgressionPrefRef = useRef<MpProgressionMode>(mpProgressionPref);
+  mpProgressionPrefRef.current = mpProgressionPref;
   const [initialJoinCode, setInitialJoinCode] = useState<string>('');
   const [mpSnap, setMpSnap] = useState<MpSnapshot>(makeInitialMpSnapshot);
   const [mpToast, setMpToast] = useState<string | null>(null);
+  const [advanceCountdownSec, setAdvanceCountdownSec] = useState<number | null>(null);
   const mpRef = useRef<MultiplayerClient | null>(null);
   const mpToastTimerRef = useRef<number | null>(null);
 
   const anyOverlayOpenRef = useRef(false);
-  anyOverlayOpenRef.current = levelsOpen || gamepadOpen || mpOpen;
+  anyOverlayOpenRef.current = levelsOpen || gamepadOpen || mpOpen || shopOpen;
   const gamepadOpenRef = useRef(false);
   gamepadOpenRef.current = gamepadOpen;
 
@@ -427,6 +476,7 @@ export default function App() {
     const savedOutfit = outfitRef.current;
     client.setLocalColor(savedOutfit.hex, savedOutfit.tintHex);
     client.setDifficulty(difficultyRef.current);
+    client.setProgressionMode(mpProgressionPrefRef.current);
     setMpSnap(client.getSnapshot());
 
     const inviteCode = parseRoomCodeFromUrl(window.location.search, window.location.hash);
@@ -466,6 +516,49 @@ export default function App() {
     mpRef.current?.setCollisionsEnabled(enabled);
   }, []);
 
+  const handleProgressionModeChange = useCallback((mode: MpProgressionMode) => {
+    setMpProgressionPref(mode);
+    mpProgressionPrefRef.current = mode;
+    try {
+      localStorage.setItem(MP_PROGRESSION_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+    mpRef.current?.setProgressionMode(mode);
+  }, []);
+
+  const handleBuyPerk = useCallback(
+    (perk: CoinPerkId) => {
+      audioRef.current.unlock();
+      const result = applyCoinPerk(worldRef.current, perk, coinBankRef.current);
+      setShopFeedback(result.message);
+      if (result.ok) {
+        coinBankRef.current = result.nextCoins;
+        setCoinBank(result.nextCoins);
+        saveCoinBank(result.nextCoins);
+        audioRef.current.playEvents(worldRef.current.events);
+        worldRef.current.events = [];
+        pushHudSnapshot();
+      }
+    },
+    [pushHudSnapshot]
+  );
+
+  // Live countdown pill ticker when any multiplayer finisher triggers auto-advance
+  useEffect(() => {
+    if (mpSnap.pendingAdvanceAt === null || mpSnap.pendingNextLevelIndex === null) {
+      setAdvanceCountdownSec(null);
+      return;
+    }
+    const update = () => {
+      const remMs = (mpSnap.pendingAdvanceAt ?? 0) - Date.now();
+      setAdvanceCountdownSec(Math.max(1, Math.ceil(remMs / 1000)));
+    };
+    update();
+    const id = window.setInterval(update, 200);
+    return () => window.clearInterval(id);
+  }, [mpSnap.pendingAdvanceAt, mpSnap.pendingNextLevelIndex]);
+
   const handleHostRoom = useCallback((name: string, levelIndex: number) => {
     const opt = outfitRef.current;
     mpRef.current?.hostRoom(name, levelIndex, {
@@ -473,6 +566,7 @@ export default function App() {
       tintHex: opt.tintHex,
       collisionsEnabled: mpCollisionsPrefRef.current,
       difficulty: difficultyRef.current,
+      progressionMode: mpProgressionPrefRef.current,
     });
   }, []);
 
@@ -627,6 +721,7 @@ export default function App() {
           setLevelsOpen(false);
           setGamepadOpen(false);
           setMpOpen(false);
+          setShopOpen(false);
           return;
         }
         togglePause();
@@ -835,14 +930,21 @@ export default function App() {
         const wasMode = world.mode;
         const wasDeaths = world.deaths;
         stepWorld(world, input, rawDt, worldViewW);
+        if (world.newCoinsEarned > 0) {
+          const nextBank = coinBankRef.current + world.newCoinsEarned;
+          world.newCoinsEarned = 0;
+          coinBankRef.current = nextBank;
+          saveCoinBank(nextBank);
+          setCoinBank(nextBank);
+        }
         audioRef.current.playEvents(world.events);
         gamepadRef.current.playEventRumble(world.events);
         if (world.deaths > wasDeaths) {
-          mpRef.current?.notifyEvent('death');
+          mpRef.current?.notifyEvent('death', undefined, world.levelIndex);
         }
         if (wasMode === 'playing' && world.mode === 'victory') {
           recordVictoryRef.current(world.levelIndex, world.elapsedTime);
-          mpRef.current?.notifyEvent('victory', world.elapsedTime);
+          mpRef.current?.notifyEvent('victory', world.elapsedTime, world.levelIndex);
         }
       }
 
@@ -1045,6 +1147,35 @@ export default function App() {
                   {hud.checkpointsActivated}/{hud.checkpointsTotal}
                 </div>
               )}
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-coin-button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShopFeedback(null);
+                  setShopOpen(true);
+                }}
+                aria-label="Ouvrir la boutique des pièces"
+                title={`Boutique d'or — ${hud.shieldProgress}/${hud.shieldProgressMax} vers un bouclier gratuit`}
+                className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#181822]/75 hover:bg-[#181822]/95 border border-[#fde047]/60 text-white text-xs font-bold font-mono-num cursor-pointer"
+              >
+                <Coins className="w-3.5 h-3.5 text-[#facc15]" />
+                <span>{coinBank}</span>
+                {hud.shieldCharges > 0 && (
+                  <span
+                    data-testid="hud-shield-badge"
+                    className="inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-white/25 text-[#fde047]"
+                  >
+                    <Shield className="w-3 h-3" />
+                    {hud.shieldCharges}
+                  </span>
+                )}
+                {hud.speedBoostActive && (
+                  <Feather className="w-3 h-3 text-[#7dd3fc]" />
+                )}
+              </button>
             </div>
 
             {/* Top-center sarcastic death quip */}
@@ -1200,6 +1331,19 @@ export default function App() {
           {/* Live mini leaderboard when connected in multiplayer */}
           {mpSnap.status === 'connected' && mpSnap.roster.length > 0 && (
             <div className="hidden sm:flex flex-wrap items-center gap-1.5 self-start pointer-events-none mt-1">
+              <div className="px-2 py-1 rounded-md bg-[#0c4a6e]/90 border border-white/35 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                {mpSnap.progressionMode === 'random' ? (
+                  <>
+                    <Shuffle className="w-3 h-3 text-[#c4b5fd]" />
+                    Aléatoire
+                  </>
+                ) : (
+                  <>
+                    <ListOrdered className="w-3 h-3 text-[#7dd3fc]" />
+                    À la suite
+                  </>
+                )}
+              </div>
               {mpSnap.collisionsEnabled && (
                 <div className="px-2 py-1 rounded-md bg-[#ea580c]/90 border border-white/40 text-white text-[10px] font-bold uppercase tracking-wider">
                   Collisions ON
@@ -1305,6 +1449,18 @@ export default function App() {
         <div className="fixed inset-0 z-30 flex flex-col items-center justify-between p-5 sm:p-8 pointer-events-none">
           {/* Top utility buttons on Title screen */}
           <div className="w-full flex flex-wrap justify-end gap-2 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setShopFeedback(null);
+                setShopOpen(true);
+              }}
+              aria-label="Ouvrir la boutique des pièces"
+              className="arcade-btn px-3.5 py-2 rounded-lg bg-[#fef3c7] hover:bg-[#fde68a] text-[#2b2118] text-xs font-bold font-mono-num inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Coins className="w-4 h-4 text-[#d97706]" />
+              {coinBank}
+            </button>
             <button
               type="button"
               onClick={() => setMpOpen(true)}
@@ -1528,6 +1684,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setShopFeedback(null);
+                  setShopOpen(true);
+                }}
+                className="arcade-btn py-2 rounded-xl bg-[#fef3c7] hover:bg-[#fde68a] text-[#2b2118] font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Coins className="w-4 h-4 text-[#d97706]" />
+                Boutique ({coinBank})
+              </button>
+              <button
+                type="button"
                 onClick={() => setLevelsOpen(true)}
                 className="arcade-btn py-2 rounded-xl bg-[#dbeafe] hover:bg-[#bfdbfe] text-[#1e3a8a] font-bold text-sm cursor-pointer"
               >
@@ -1578,23 +1745,29 @@ export default function App() {
                 : `Incroyable ! Tu as survécu aux ${LEVEL_COUNT} niveaux de Rage Elrik Rage !`}
             </p>
 
-            <div className="grid grid-cols-3 gap-2 mb-5">
+            <div className="grid grid-cols-4 gap-1.5 mb-5">
               <div className="rounded-lg bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-2">
                 <div className="text-[10px] font-bold uppercase text-[#6b5642]">Morts</div>
-                <div className="font-display text-xl font-bold font-mono-num">
+                <div className="font-display text-lg font-bold font-mono-num">
                   {hud.displayDeaths}
                 </div>
               </div>
               <div className="rounded-lg bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-2">
                 <div className="text-[10px] font-bold uppercase text-[#6b5642]">Temps</div>
-                <div className="font-display text-xl font-bold font-mono-num">
+                <div className="font-display text-lg font-bold font-mono-num">
                   {formatTime(hud.elapsedTime)}
                 </div>
               </div>
               <div className="rounded-lg bg-[#f3e8d2] border-2 border-[#2b2118]/20 p-2">
                 <div className="text-[10px] font-bold uppercase text-[#6b5642]">Record</div>
-                <div className="font-display text-xl font-bold font-mono-num">
+                <div className="font-display text-lg font-bold font-mono-num">
                   {(bestTimes[hud.levelIndex] ?? hud.elapsedTime).toFixed(1)}s
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#fef3c7] border-2 border-[#f59e0b]/45 p-2">
+                <div className="text-[10px] font-bold uppercase text-[#92400e]">Pièces</div>
+                <div className="font-display text-lg font-bold font-mono-num text-[#92400e]">
+                  +{hud.coinsCollected}
                 </div>
               </div>
             </div>
@@ -1644,6 +1817,18 @@ export default function App() {
         onTestRumble={() => gamepadRef.current.rumble(260, 0.7, 0.85)}
       />
 
+      <CoinShopModal
+        open={shopOpen}
+        onClose={() => setShopOpen(false)}
+        coinBank={coinBank}
+        shieldCharges={hud.shieldCharges}
+        shieldProgress={hud.shieldProgress}
+        speedBoostActive={hud.speedBoostActive}
+        inLevel={hud.mode !== 'title'}
+        feedback={shopFeedback}
+        onBuyPerk={handleBuyPerk}
+      />
+
       <MultiplayerModal
         open={mpOpen}
         onClose={() => setMpOpen(false)}
@@ -1656,6 +1841,8 @@ export default function App() {
         onCollisionsChange={handleCollisionsChange}
         difficulty={difficulty}
         onDifficultyChange={handleDifficultyChange}
+        progressionMode={mpProgressionPref}
+        onProgressionModeChange={handleProgressionModeChange}
         initialJoinCode={initialJoinCode}
         currentLevel={hud.levelIndex}
         onHostRoom={handleHostRoom}
@@ -1663,6 +1850,18 @@ export default function App() {
         onStartRoom={handleStartRoom}
         onLeaveRoom={handleLeaveRoom}
       />
+
+      {mpSnap.pendingNextLevelIndex !== null && advanceCountdownSec !== null && (
+        <div
+          role="status"
+          aria-live="assertive"
+          data-testid="mp-advance-banner"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-[55] pointer-events-none px-5 py-2.5 rounded-xl bg-[#7c3aed] text-white border-3 border-[#2b2118] shadow-[0_4px_0_#2b2118] font-display text-base sm:text-lg font-bold whitespace-nowrap"
+        >
+          {mpSnap.pendingWinnerName} a fini ! Niveau {mpSnap.pendingNextLevelIndex + 1} dans{' '}
+          {advanceCountdownSec}s...
+        </div>
+      )}
 
       {mpToast && (
         <div

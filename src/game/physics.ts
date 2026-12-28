@@ -2,7 +2,10 @@ import { buildLevel, SARCASTIC_QUIPS } from './level';
 import {
   AIR_ACCEL,
   AIR_DECEL,
+  COIN_SHIELD_COST,
   COYOTE_TIME,
+  Coin,
+  CoinPerkId,
   DOODLE_ACCEL,
   DOODLE_BOUNCE_VY,
   DOODLE_DECEL,
@@ -32,12 +35,15 @@ import {
   LevelData,
   MAX_FALL_SPEED,
   MAX_RUN_SPEED,
+  MAX_SHIELD_CHARGES,
   PLAYER_HITBOX_H,
   PLAYER_HITBOX_W,
   Particle,
   Player,
   RESPAWN_DELAY,
   RemotePlayerState,
+  SHIELD_INVULN_DURATION,
+  SHOP_PRICES,
   SKID_DECEL,
   SKID_DURATION,
   TILE_SIZE,
@@ -147,6 +153,7 @@ export function createPlayer(spawnX: number, spawnY: number): Player {
     deathVx: 0,
     deathRot: 0,
     aliveTime: 0,
+    invulnTimer: 0,
     prevJumpHeld: false,
     justUsedDoubleJump: false,
   };
@@ -172,6 +179,11 @@ export function createInitialWorld(
     mercyBonus: 0,
     elapsedTime: 0,
     coinsCollected: 0,
+    newCoinsEarned: 0,
+    earnedCoinIds: new Set<number>(),
+    shieldCharges: 0,
+    shieldProgress: 0,
+    speedBoostActive: false,
     trapsTriggered: 0,
     cameraX: 0,
     cameraY: initialCamY,
@@ -208,6 +220,11 @@ export function loadLevelIntoWorld(
   world.mercyBonus = 0;
   world.elapsedTime = 0;
   world.coinsCollected = 0;
+  world.newCoinsEarned = 0;
+  world.earnedCoinIds.clear();
+  world.shieldCharges = 0;
+  world.shieldProgress = 0;
+  world.speedBoostActive = false;
   world.trapsTriggered = 0;
   world.cameraX = 0;
   world.cameraY = level.doodle
@@ -335,6 +352,11 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
     world.mercyBonus = 0;
     world.elapsedTime = 0;
     world.coinsCollected = 0;
+    world.newCoinsEarned = 0;
+    world.earnedCoinIds.clear();
+    world.shieldCharges = 0;
+    world.shieldProgress = 0;
+    world.speedBoostActive = false;
     world.trapsTriggered = 0;
     world.deathMarkers = [];
     world.lastQuip = '';
@@ -375,9 +397,246 @@ function rectsOverlap(
   return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
-export function killPlayer(world: WorldState, reasonX?: number, reasonY?: number): void {
+export type KillRescueKind = 'hazard' | 'pit' | 'chase' | 'doodleFall' | 'freefall';
+
+export function applyCoinPerk(
+  world: WorldState,
+  perk: CoinPerkId,
+  coinBank: number
+): { ok: boolean; nextCoins: number; message: string } {
+  const cost = SHOP_PRICES[perk];
+  if (coinBank < cost) {
+    return {
+      ok: false,
+      nextCoins: coinBank,
+      message: `Il faut ${cost} pièces (tu en as ${coinBank}).`,
+    };
+  }
+  const px = world.player.x + world.player.w / 2;
+  const py = world.player.y;
+
+  if (perk === 'shield') {
+    if (world.shieldCharges >= MAX_SHIELD_CHARGES) {
+      return {
+        ok: false,
+        nextCoins: coinBank,
+        message: `Bouclier déjà au maximum (${MAX_SHIELD_CHARGES}/${MAX_SHIELD_CHARGES}).`,
+      };
+    }
+    world.shieldCharges += 1;
+    world.events.push({ type: 'perkBuy', x: px, y: py });
+    spawnBurst(world.particles, px, py + 12, 16, '#fde047', 175, 160, 5);
+    world.floatingTexts.push({
+      x: px,
+      y: py - 20,
+      text: 'Bouclier +1 !',
+      color: '#fde047',
+      life: 1.3,
+      maxLife: 1.3,
+    });
+    return {
+      ok: true,
+      nextCoins: coinBank - cost,
+      message: `Bouclier doré équipé (${world.shieldCharges}/${MAX_SHIELD_CHARGES}) !`,
+    };
+  }
+
+  if (perk === 'mercy') {
+    world.mercyBonus += 3;
+    world.events.push({ type: 'perkBuy', x: px, y: py });
+    spawnBurst(world.particles, px, py + 12, 16, '#34d399', 165, 180, 5);
+    world.floatingTexts.push({
+      x: px,
+      y: py - 20,
+      text: '-3 Morts !',
+      color: '#6ee7b7',
+      life: 1.3,
+      maxLife: 1.3,
+    });
+    return {
+      ok: true,
+      nextCoins: coinBank - cost,
+      message: '3 morts effacées du compteur !',
+    };
+  }
+
+  if (world.speedBoostActive) {
+    return {
+      ok: false,
+      nextCoins: coinBank,
+      message: 'Boost Plume déjà actif sur ce niveau !',
+    };
+  }
+  world.speedBoostActive = true;
+  world.events.push({ type: 'perkBuy', x: px, y: py });
+  spawnBurst(world.particles, px, py + 12, 16, '#38bdf8', 185, 140, 5);
+  world.floatingTexts.push({
+    x: px,
+    y: py - 20,
+    text: 'Boost Plume !',
+    color: '#7dd3fc',
+    life: 1.3,
+    maxLife: 1.3,
+  });
+  return {
+    ok: true,
+    nextCoins: coinBank - cost,
+    message: 'Boost Plume actif (+18% vitesse) pour tout le niveau !',
+  };
+}
+
+function collectCoin(world: WorldState, c: Coin): void {
+  c.collected = true;
+  world.coinsCollected += 1;
+
+  // Add to persistent coin wallet & shield meter only once per unique coin id in this level attempt
+  const isNewCoin = !world.earnedCoinIds.has(c.id);
+  if (isNewCoin) {
+    world.earnedCoinIds.add(c.id);
+    world.newCoinsEarned += 1;
+  }
+
+  if (c.kind === 'mercy') {
+    world.mercyBonus += 1;
+    world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
+    spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
+    world.floatingTexts.push({
+      x: c.x,
+      y: c.y - 16,
+      text: '-1 Mort !',
+      color: '#6ee7b7',
+      life: 1.3,
+      maxLife: 1.3,
+    });
+  } else if (c.kind === 'trap') {
+    world.events.push({ type: 'trapCoin', x: c.x, y: c.y });
+    spawnBurst(world.particles, c.x, c.y, 10, '#f59e0b', 140, 220, 4.5);
+    world.floatingTexts.push({
+      x: c.x,
+      y: c.y - 16,
+      text: 'Piège !',
+      color: '#fb7185',
+      life: 1.0,
+      maxLife: 1.0,
+    });
+    for (const fb of world.level.fallingBlocks) {
+      if (fb.requireCoinId === c.id && fb.state === 'waiting') {
+        fb.state = 'rumbling';
+        fb.rumbleTimer = 0.14;
+        world.trapsTriggered += 1;
+        world.events.push({ type: 'blockRumble', x: fb.x + fb.w / 2, y: fb.y });
+      }
+    }
+  } else {
+    world.events.push({ type: 'coin', x: c.x, y: c.y });
+    spawnBurst(world.particles, c.x, c.y, 8, '#fde047', 120, 200, 4);
+  }
+
+  // Every 10 unique collected coins grants a free Golden Shield!
+  if (isNewCoin) {
+    world.shieldProgress += 1;
+    if (world.shieldProgress >= COIN_SHIELD_COST) {
+      world.shieldProgress = 0;
+      if (world.shieldCharges < MAX_SHIELD_CHARGES) {
+        world.shieldCharges += 1;
+        world.events.push({ type: 'shieldGain', x: c.x, y: c.y });
+        spawnBurst(world.particles, c.x, c.y, 16, '#facc15', 195, 160, 5.5);
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 34,
+          text: 'Bouclier d’or !',
+          color: '#fde047',
+          life: 1.5,
+          maxLife: 1.5,
+        });
+      } else {
+        world.floatingTexts.push({
+          x: c.x,
+          y: c.y - 34,
+          text: 'Bouclier max !',
+          color: '#fde047',
+          life: 1.1,
+          maxLife: 1.1,
+        });
+      }
+    }
+  }
+}
+
+export function killPlayer(
+  world: WorldState,
+  reasonX?: number,
+  reasonY?: number,
+  rescueKind: KillRescueKind = 'hazard'
+): void {
   const p = world.player;
   if (p.dead || world.mode !== 'playing') return;
+
+  // Brief invulnerability grace period right after a shield shatters
+  if (p.invulnTimer > 0) {
+    if (rescueKind === 'pit') {
+      p.y = world.level.height - 64;
+      p.vy = -780;
+      p.jumpsRemaining = Math.max(1, p.jumpsRemaining);
+    } else if (rescueKind === 'doodleFall') {
+      p.y = world.cameraY + 635;
+      p.vy = DOODLE_SPRING_VY;
+    } else if (rescueKind === 'chase') {
+      p.x = Math.min(world.level.width - p.w - 16, world.chaseX + 165);
+    }
+    return;
+  }
+
+  // Golden Shield absorbs 1 fatal hit across all 4 worlds!
+  if (world.shieldCharges > 0) {
+    world.shieldCharges -= 1;
+    p.invulnTimer = SHIELD_INVULN_DURATION;
+    world.hitstopTimer = 0.045;
+    world.shakeTrauma = 0.55;
+
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    if (rescueKind === 'pit') {
+      p.y = world.level.height - 64;
+      p.vy = -780;
+      p.jumpsRemaining = 1;
+    } else if (rescueKind === 'chase') {
+      p.x = Math.min(world.level.width - p.w - 16, world.chaseX + 165);
+      p.vy = -420;
+    } else if (rescueKind === 'doodleFall') {
+      p.y = world.cameraY + 635;
+      p.vy = DOODLE_SPRING_VY;
+    } else if (rescueKind === 'freefall') {
+      const center = world.level.shaftWidth / 2 - p.w / 2;
+      p.vx = p.x < center ? 160 : -160;
+    } else {
+      p.vy = world.level.doodle ? DOODLE_SPRING_VY * 0.85 : -460;
+      if (!world.level.doodle) p.jumpsRemaining = Math.max(1, p.jumpsRemaining);
+    }
+
+    spawnBurst(world.particles, cx, cy, 18, '#fde047', 235, 320, 6);
+    spawnParticle(world.particles, {
+      x: cx,
+      y: cy,
+      vx: 0,
+      vy: 0,
+      size: 16,
+      color: '#fde047',
+      maxLife: 0.35,
+      gravity: 0,
+      shape: 'ring',
+    });
+    world.floatingTexts.push({
+      x: cx,
+      y: Math.max(96, p.y - 24),
+      text: 'Bouclier sauvé !',
+      color: '#fde047',
+      life: 1.3,
+      maxLife: 1.3,
+    });
+    world.events.push({ type: 'shieldBreak', x: cx, y: cy });
+    return;
+  }
 
   p.dead = true;
   p.respawnTimer = RESPAWN_DELAY;
@@ -457,6 +716,12 @@ export function getHudSnapshot(world: WorldState): HudSnapshot {
     elapsedTime: world.elapsedTime,
     progressPct: world.mode === 'victory' ? 100 : progressPct,
     coinsCollected: world.coinsCollected,
+    newCoinsEarned: world.newCoinsEarned,
+    shieldCharges: world.shieldCharges,
+    shieldProgress: world.shieldProgress,
+    shieldProgressMax: COIN_SHIELD_COST,
+    speedBoostActive: world.speedBoostActive,
+    invulnActive: world.player.invulnTimer > 0,
     trapsTriggered: world.trapsTriggered,
     checkpointReached: world.checkpointReached,
     checkpointsActivated,
@@ -556,6 +821,7 @@ export function stepWorld(
 
   p.aliveTime += dt;
   p.animTime += dt;
+  if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
   p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
 
@@ -643,10 +909,11 @@ export function stepWorld(
     }
 
     p.facing = moveDir as 1 | -1;
+    const maxRun = MAX_RUN_SPEED * (world.speedBoostActive ? 1.18 : 1);
     const accel = p.grounded ? (isSharpReverse ? SKID_DECEL : GROUND_ACCEL) : AIR_ACCEL;
     p.vx += moveDir * accel * dt;
-    if (p.vx > MAX_RUN_SPEED) p.vx = MAX_RUN_SPEED;
-    if (p.vx < -MAX_RUN_SPEED) p.vx = -MAX_RUN_SPEED;
+    if (p.vx > maxRun) p.vx = maxRun;
+    if (p.vx < -maxRun) p.vx = -maxRun;
   } else {
     const decel = p.grounded ? GROUND_DECEL : AIR_DECEL;
     if (Math.abs(p.vx) <= decel * dt) {
@@ -678,7 +945,7 @@ export function stepWorld(
   if (p.jumpBufferTimer > 0) {
     if (p.coyoteTimer > 0) {
       // First jump (ground or coyote time)
-      p.vy = JUMP_VY;
+      p.vy = JUMP_VY * (world.speedBoostActive ? 1.06 : 1);
       p.grounded = false;
       p.onPlatformId = null;
       p.coyoteTimer = 0;
@@ -693,7 +960,7 @@ export function stepWorld(
       spawnBurst(world.particles, p.x + p.w / 2, p.y + p.h, 5, '#fef3c7', 95, 180, 4);
     } else if (p.jumpsRemaining > 0) {
       // Double jump in mid-air!
-      p.vy = DOUBLE_JUMP_VY;
+      p.vy = DOUBLE_JUMP_VY * (world.speedBoostActive ? 1.06 : 1);
       p.jumpBufferTimer = 0;
       p.jumpsRemaining -= 1;
       p.justUsedDoubleJump = true;
@@ -876,7 +1143,7 @@ export function stepWorld(
 
   // ── Pit death check ───────────────────────────────────────────────────────
   if (p.y > level.height + 56) {
-    killPlayer(world, p.x + p.w / 2, level.height - 20);
+    killPlayer(world, p.x + p.w / 2, level.height - 20, 'pit');
     return;
   }
 
@@ -887,43 +1154,7 @@ export function stepWorld(
     const dy = p.y + p.h / 2 - c.y;
     const hitR = c.r + 14;
     if (dx * dx + dy * dy <= hitR * hitR) {
-      c.collected = true;
-      world.coinsCollected += 1;
-      if (c.kind === 'mercy') {
-        world.mercyBonus += 1;
-        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
-        world.floatingTexts.push({
-          x: c.x,
-          y: c.y - 16,
-          text: '-1 Mort !',
-          color: '#6ee7b7',
-          life: 1.3,
-          maxLife: 1.3,
-        });
-      } else if (c.kind === 'trap') {
-        world.events.push({ type: 'trapCoin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 10, '#f59e0b', 140, 220, 4.5);
-        world.floatingTexts.push({
-          x: c.x,
-          y: c.y - 16,
-          text: 'Piège !',
-          color: '#fb7185',
-          life: 1.0,
-          maxLife: 1.0,
-        });
-        for (const fb of level.fallingBlocks) {
-          if (fb.requireCoinId === c.id && fb.state === 'waiting') {
-            fb.state = 'rumbling';
-            fb.rumbleTimer = 0.14;
-            world.trapsTriggered += 1;
-            world.events.push({ type: 'blockRumble', x: fb.x + fb.w / 2, y: fb.y });
-          }
-        }
-      } else {
-        world.events.push({ type: 'coin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 8, '#fde047', 120, 200, 4);
-      }
+      collectCoin(world, c);
     }
   }
 
@@ -1083,7 +1314,7 @@ export function stepWorld(
 
     // Caught by the scrolling death wall!
     if (p.x + p.w * 0.45 <= world.chaseX) {
-      killPlayer(world, world.chaseX + 18, p.y + p.h / 2);
+      killPlayer(world, world.chaseX + 18, p.y + p.h / 2, 'chase');
       return;
     }
 
@@ -1109,6 +1340,7 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
   const { level, player: p } = world;
   p.aliveTime += dt;
   p.animTime += dt;
+  if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.grounded = false;
   p.onPlatformId = null;
   p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
@@ -1122,9 +1354,10 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
       p.skidTimer = 0.14;
       p.skidMaxDuration = 0.14;
     }
+    const maxFfSpeed = FREEFALL_MOVE_SPEED * (world.speedBoostActive ? 1.18 : 1);
     p.vx += moveDir * FREEFALL_ACCEL * dt;
-    if (p.vx > FREEFALL_MOVE_SPEED) p.vx = FREEFALL_MOVE_SPEED;
-    if (p.vx < -FREEFALL_MOVE_SPEED) p.vx = -FREEFALL_MOVE_SPEED;
+    if (p.vx > maxFfSpeed) p.vx = maxFfSpeed;
+    if (p.vx < -maxFfSpeed) p.vx = -maxFfSpeed;
   } else {
     if (Math.abs(p.vx) <= FREEFALL_DECEL * dt) {
       p.vx = 0;
@@ -1213,8 +1446,8 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
         sb.h - inset * 2
       )
     ) {
-      killPlayer(world, p.x + p.w / 2, p.y + p.h / 2);
-      return;
+      killPlayer(world, p.x + p.w / 2, p.y + p.h / 2, 'freefall');
+      if (p.dead) return;
     }
   }
 
@@ -1225,24 +1458,7 @@ function stepFreefallWorld(world: WorldState, input: InputState, dt: number): vo
     const dy = p.y + p.h / 2 - c.y;
     const hitR = c.r + 16;
     if (dx * dx + dy * dy <= hitR * hitR) {
-      c.collected = true;
-      world.coinsCollected += 1;
-      if (c.kind === 'mercy') {
-        world.mercyBonus += 1;
-        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
-        world.floatingTexts.push({
-          x: c.x,
-          y: c.y - 16,
-          text: '-1 Mort !',
-          color: '#6ee7b7',
-          life: 1.3,
-          maxLife: 1.3,
-        });
-      } else {
-        world.events.push({ type: 'coin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 7, '#fde047', 120, 180, 4);
-      }
+      collectCoin(world, c);
     }
   }
 
@@ -1298,6 +1514,7 @@ function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void
   const { level, player: p } = world;
   p.aliveTime += dt;
   p.animTime += dt;
+  if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   p.grounded = false;
   p.onPlatformId = null;
   p.squashX += (1 - p.squashX) * Math.min(1, dt * 13);
@@ -1311,9 +1528,10 @@ function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void
       p.skidTimer = 0.14;
       p.skidMaxDuration = 0.14;
     }
+    const maxDoodleSpeed = DOODLE_MOVE_SPEED * (world.speedBoostActive ? 1.18 : 1);
     p.vx += moveDir * DOODLE_ACCEL * dt;
-    if (p.vx > DOODLE_MOVE_SPEED) p.vx = DOODLE_MOVE_SPEED;
-    if (p.vx < -DOODLE_MOVE_SPEED) p.vx = -DOODLE_MOVE_SPEED;
+    if (p.vx > maxDoodleSpeed) p.vx = maxDoodleSpeed;
+    if (p.vx < -maxDoodleSpeed) p.vx = -maxDoodleSpeed;
   } else {
     if (Math.abs(p.vx) <= DOODLE_DECEL * dt) {
       p.vx = 0;
@@ -1448,24 +1666,7 @@ function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void
     const dy = p.y + p.h / 2 - c.y;
     const hitR = c.r + 16;
     if (dx * dx + dy * dy <= hitR * hitR) {
-      c.collected = true;
-      world.coinsCollected += 1;
-      if (c.kind === 'mercy') {
-        world.mercyBonus += 1;
-        world.events.push({ type: 'mercyCoin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 14, '#34d399', 165, 220, 5);
-        world.floatingTexts.push({
-          x: c.x,
-          y: c.y - 16,
-          text: '-1 Mort !',
-          color: '#6ee7b7',
-          life: 1.3,
-          maxLife: 1.3,
-        });
-      } else {
-        world.events.push({ type: 'coin', x: c.x, y: c.y });
-        spawnBurst(world.particles, c.x, c.y, 7, '#fde047', 120, 180, 4);
-      }
+      collectCoin(world, c);
     }
   }
 
@@ -1517,7 +1718,7 @@ function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void
 
   // Falling below the bottom edge of the visible notebook kills the player!
   if (p.y > world.cameraY + 756) {
-    killPlayer(world, Math.max(24, Math.min(level.shaftWidth - 24, p.x + p.w / 2)), world.cameraY + 690);
+    killPlayer(world, Math.max(24, Math.min(level.shaftWidth - 24, p.x + p.w / 2)), world.cameraY + 690, 'doodleFall');
   }
 }
 

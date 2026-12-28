@@ -1447,6 +1447,22 @@ function drawPlayer(
     ctx.restore();
   }
 
+  // Subtle golden flicker during brief post-shield invulnerability
+  if (p.invulnTimer > 0 && !p.dead && Math.floor(p.invulnTimer * 18) % 2 === 0) {
+    ctx.globalAlpha = 0.52;
+  }
+
+  // Faint sky-blue speed aura ring when Boost Plume perk is active
+  if (world.speedBoostActive && !p.dead) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56,189,248,0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, -PLAYER_VISUAL_H * 0.45, 29, 0.3, Math.PI - 0.3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Horizontal flip according to facing direction (`ctx.scale(-1, 1)`)
   ctx.scale(p.facing * p.squashX * breathScaleX, p.squashY * breathScaleY);
 
@@ -1479,6 +1495,45 @@ function drawPlayer(
   }
 
   ctx.restore();
+
+  // Gleaming Golden Shield bubble drawn cleanly over the player when active
+  if (world.shieldCharges > 0 && !p.dead) {
+    const pulse = Math.sin(p.aliveTime * 5.2) * 1.8;
+    const cx = footX;
+    const cy = footY - PLAYER_VISUAL_H * 0.48;
+    const r = 34 + pulse;
+    ctx.save();
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.16)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Specular shine arc
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 4, Math.PI * 1.15, Math.PI * 1.55);
+    ctx.stroke();
+
+    // Extra shield charge pips stacked neatly at top of bubble when > 1
+    if (world.shieldCharges > 1) {
+      const pipGap = 9;
+      const startX = cx - ((world.shieldCharges - 1) * pipGap) / 2;
+      for (let i = 0; i < world.shieldCharges; i++) {
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = '#2b2118';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(startX + i * pipGap, cy - r - 6, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 }
 
 function drawRemotePlayer(

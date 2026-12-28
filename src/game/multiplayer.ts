@@ -1,9 +1,10 @@
 import Peer, { DataConnection } from 'peerjs';
-import { DIFFICULTY_CONFIGS } from './level';
+import { DIFFICULTY_CONFIGS, LEVEL_COUNT, LEVEL_METAS } from './level';
 import {
   Difficulty,
   MpConnectionStatus,
   MpPlayerInfo,
+  MpProgressionMode,
   MpRole,
   PlayerAction,
   RemotePlayerState,
@@ -20,6 +21,7 @@ export const HOST_BATCH_INTERVAL_MS = 33; // ~30 Hz relay (no React re-render sp
 export const ROSTER_SYNC_INTERVAL_MS = 500; // 2 Hz leaderboard/UI refresh
 export const MAX_EXTRAPOLATION_SEC = 0.12; // Clamp dead-reckoning to avoid overshoot
 export const SNAP_DISTANCE_PX = 180; // Snap instead of gliding across respawns/teleports
+export const AUTO_ADVANCE_DELAY_MS = 3000; // Brief celebration before auto-chaining next level
 
 export const PLAYER_COLORS = [
   '#38bdf8', // Sky blue (Host)
@@ -60,25 +62,49 @@ export type MpMessage =
       tintHex: string | null;
       roomCode: string;
       levelIndex: number;
+      roundId: number;
       roster: MpPlayerInfo[];
       started: boolean;
       collisionsEnabled: boolean;
       difficulty: Difficulty;
+      progressionMode: MpProgressionMode;
     }
   | { type: 'full'; reason: string }
   | { type: 'roster'; roster: MpPlayerInfo[] }
-  | { type: 'settings'; collisionsEnabled?: boolean; difficulty?: Difficulty }
+  | {
+      type: 'settings';
+      collisionsEnabled?: boolean;
+      difficulty?: Difficulty;
+      progressionMode?: MpProgressionMode;
+    }
   | { type: 'color'; playerId?: string; color: string; tintHex: string | null }
   | {
       type: 'start';
       levelIndex: number;
+      roundId: number;
       startedAt: number;
       collisionsEnabled: boolean;
       difficulty: Difficulty;
+      progressionMode: MpProgressionMode;
+    }
+  | {
+      type: 'advance';
+      winnerName: string;
+      nextLevelIndex: number;
+      delayMs: number;
+      roundId: number;
     }
   | { type: 'state'; state: RemotePlayerState }
   | { type: 'batch'; states: RemotePlayerState[] }
-  | { type: 'event'; playerId: string; name: string; kind: 'death' | 'victory'; time?: number };
+  | {
+      type: 'event';
+      playerId: string;
+      name: string;
+      kind: 'death' | 'victory';
+      time?: number;
+      levelIndex?: number;
+      roundId?: number;
+    };
 
 export interface MpSnapshot {
   role: MpRole;
@@ -90,6 +116,10 @@ export interface MpSnapshot {
   localTintHex: string | null;
   collisionsEnabled: boolean;
   difficulty: Difficulty;
+  progressionMode: MpProgressionMode;
+  pendingNextLevelIndex: number | null;
+  pendingWinnerName: string | null;
+  pendingAdvanceAt: number | null;
   roster: MpPlayerInfo[];
   error: string | null;
   lastNotice: string | null;
@@ -182,6 +212,42 @@ export function buildInviteUrl(origin: string, pathname: string, code: string): 
 
 export function canAcceptGuest(currentGuestCount: number): boolean {
   return currentGuestCount < MAX_GUESTS;
+}
+
+/**
+ * Picks the next multiplayer level index according to the host's progression mode.
+ * Sequential wraps cleanly after the final level; random always avoids repeating the current level.
+ */
+export function pickNextLevelIndex(
+  currentIndex: number,
+  mode: MpProgressionMode,
+  totalLevels: number = LEVEL_COUNT,
+  rng: () => number = Math.random
+): number {
+  if (totalLevels <= 1) return 0;
+  const safeCurrent = ((Math.floor(currentIndex) % totalLevels) + totalLevels) % totalLevels;
+  if (mode === 'sequential') {
+    return (safeCurrent + 1) % totalLevels;
+  }
+  const offset = 1 + (Math.floor(rng() * (totalLevels - 1)) % (totalLevels - 1));
+  return (safeCurrent + offset) % totalLevels;
+}
+
+/**
+ * Idempotency guard ensuring only the first valid victory in the current round
+ * triggers the automatic level advance (ignoring stale packets or simultaneous finishers).
+ */
+export function canTriggerAutoAdvance(
+  currentRoundId: number,
+  alreadyAdvancedRoundId: number,
+  currentLevelIndex: number,
+  eventRoundId?: number,
+  eventLevelIndex?: number
+): boolean {
+  if (alreadyAdvancedRoundId === currentRoundId) return false;
+  if (eventRoundId !== undefined && eventRoundId !== currentRoundId) return false;
+  if (eventLevelIndex !== undefined && eventLevelIndex !== currentLevelIndex) return false;
+  return true;
 }
 
 /**
@@ -298,7 +364,14 @@ export class MultiplayerClient {
   private localTintHex: string | null = null;
   private collisionsEnabled = false;
   private difficulty: Difficulty = 'max';
+  private progressionMode: MpProgressionMode = 'sequential';
   private currentLevelIndex = 0;
+  private roundId = 1;
+  private advanceTriggeredForRound = -1;
+  private pendingNextLevelIndex: number | null = null;
+  private pendingWinnerName: string | null = null;
+  private pendingAdvanceAt: number | null = null;
+  private autoAdvanceTimer: number | null = null;
   private started = false;
   private error: string | null = null;
   private lastNotice: string | null = null;
@@ -343,6 +416,10 @@ export class MultiplayerClient {
       localTintHex: this.localTintHex,
       collisionsEnabled: this.collisionsEnabled,
       difficulty: this.difficulty,
+      progressionMode: this.progressionMode,
+      pendingNextLevelIndex: this.pendingNextLevelIndex,
+      pendingWinnerName: this.pendingWinnerName,
+      pendingAdvanceAt: this.pendingAdvanceAt,
       roster: this.roster.map((r) => ({ ...r })),
       error: this.error,
       lastNotice: this.lastNotice,
@@ -457,6 +534,89 @@ export class MultiplayerClient {
     }
   }
 
+  public setProgressionMode(mode: MpProgressionMode): void {
+    if (this.role !== 'host' && this.status === 'connected') {
+      return;
+    }
+    this.progressionMode = mode;
+    if (this.status === 'connected' && this.role === 'host') {
+      this.broadcastControl({ type: 'settings', progressionMode: mode });
+      this.setNotice(
+        mode === 'random'
+          ? 'Enchaînement : niveaux aléatoires !'
+          : 'Enchaînement : niveaux à la suite !'
+      );
+    } else {
+      this.emitSnapshot();
+    }
+  }
+
+  private clearAutoAdvance(): void {
+    if (this.autoAdvanceTimer !== null) {
+      window.clearTimeout(this.autoAdvanceTimer);
+      this.autoAdvanceTimer = null;
+    }
+    this.pendingNextLevelIndex = null;
+    this.pendingWinnerName = null;
+    this.pendingAdvanceAt = null;
+  }
+
+  private triggerHostAutoAdvance(
+    winnerName: string,
+    eventLevelIndex?: number,
+    eventRoundId?: number
+  ): void {
+    if (this.role !== 'host' || this.status !== 'connected') return;
+    if (
+      !canTriggerAutoAdvance(
+        this.roundId,
+        this.advanceTriggeredForRound,
+        this.currentLevelIndex,
+        eventRoundId,
+        eventLevelIndex
+      )
+    ) {
+      return;
+    }
+
+    this.advanceTriggeredForRound = this.roundId;
+    const nextIdx = pickNextLevelIndex(
+      this.currentLevelIndex,
+      this.progressionMode,
+      LEVEL_COUNT
+    );
+    const nextName = LEVEL_METAS[nextIdx]?.name ?? `Niveau ${nextIdx + 1}`;
+    const roundAtSchedule = this.roundId;
+
+    this.clearAutoAdvance();
+    this.pendingNextLevelIndex = nextIdx;
+    this.pendingWinnerName = winnerName;
+    this.pendingAdvanceAt = Date.now() + AUTO_ADVANCE_DELAY_MS;
+
+    this.broadcastControl({
+      type: 'advance',
+      winnerName,
+      nextLevelIndex: nextIdx,
+      delayMs: AUTO_ADVANCE_DELAY_MS,
+      roundId: roundAtSchedule,
+    });
+    this.setNotice(
+      `${winnerName} a fini ! Niv. ${nextIdx + 1} (${nextName}) dans 3s...`
+    );
+
+    this.autoAdvanceTimer = window.setTimeout(() => {
+      if (
+        this.role !== 'host' ||
+        this.status !== 'connected' ||
+        this.roundId !== roundAtSchedule
+      ) {
+        return;
+      }
+      this.startLevel(nextIdx);
+      this.callbacks.onStartLevel(nextIdx, this.difficulty);
+    }, AUTO_ADVANCE_DELAY_MS);
+  }
+
   private emitSnapshot(): void {
     this.callbacks.onSnapshot(this.getSnapshot());
   }
@@ -485,6 +645,7 @@ export class MultiplayerClient {
       tintHex?: string | null;
       collisionsEnabled?: boolean;
       difficulty?: Difficulty;
+      progressionMode?: MpProgressionMode;
     }
   ): void {
     this.leave();
@@ -497,7 +658,10 @@ export class MultiplayerClient {
     this.localTintHex = options?.tintHex !== undefined ? options.tintHex : this.localTintHex;
     this.collisionsEnabled = options?.collisionsEnabled ?? this.collisionsEnabled;
     this.difficulty = options?.difficulty ?? this.difficulty;
+    this.progressionMode = options?.progressionMode ?? this.progressionMode;
     this.currentLevelIndex = levelIndex;
+    this.roundId = 1;
+    this.advanceTriggeredForRound = -1;
     this.started = false;
     this.error = null;
     this.rebuildHostRoster();
@@ -673,10 +837,12 @@ export class MultiplayerClient {
         tintHex,
         roomCode: this.roomCode,
         levelIndex: this.currentLevelIndex,
+        roundId: this.roundId,
         roster: this.roster,
         started: this.started,
         collisionsEnabled: this.collisionsEnabled,
         difficulty: this.difficulty,
+        progressionMode: this.progressionMode,
       };
       conn.send(welcome);
       this.broadcastRoster();
@@ -709,15 +875,14 @@ export class MultiplayerClient {
     if (msg.type === 'event') {
       const info = this.guestInfo.get(guestId);
       if (!info) return;
-      if (msg.kind === 'victory') {
-        const suffix = typeof msg.time === 'number' ? ` (${msg.time.toFixed(1)}s)` : '';
-        this.setNotice(`${info.name} a fini le niveau${suffix} !`);
-      }
       this.broadcastControl({
         ...msg,
         playerId: guestId,
         name: info.name,
       });
+      if (msg.kind === 'victory') {
+        this.triggerHostAutoAdvance(info.name, msg.levelIndex, msg.roundId);
+      }
     }
   }
 
@@ -920,8 +1085,10 @@ export class MultiplayerClient {
       this.localTintHex = msg.tintHex;
       this.roomCode = msg.roomCode;
       this.currentLevelIndex = msg.levelIndex;
+      this.roundId = msg.roundId;
       this.collisionsEnabled = msg.collisionsEnabled;
       this.difficulty = msg.difficulty;
+      this.progressionMode = msg.progressionMode ?? 'sequential';
       this.roster = msg.roster;
       this.error = null;
       this.callbacks.onDifficultySync?.(msg.difficulty);
@@ -947,6 +1114,14 @@ export class MultiplayerClient {
         this.callbacks.onDifficultySync?.(msg.difficulty);
         notices.push(`Difficulté : ${DIFFICULTY_CONFIGS[msg.difficulty].label}.`);
       }
+      if (msg.progressionMode !== undefined) {
+        this.progressionMode = msg.progressionMode;
+        notices.push(
+          msg.progressionMode === 'random'
+            ? 'Enchaînement : Aléatoire.'
+            : 'Enchaînement : À la suite.'
+        );
+      }
       if (notices.length > 0) {
         this.setNotice(`L’hôte : ${notices.join(' ')}`);
       } else {
@@ -963,8 +1138,11 @@ export class MultiplayerClient {
 
     if (msg.type === 'start') {
       this.currentLevelIndex = msg.levelIndex;
+      this.roundId = msg.roundId;
       this.collisionsEnabled = msg.collisionsEnabled;
       this.difficulty = msg.difficulty;
+      this.progressionMode = msg.progressionMode ?? this.progressionMode;
+      this.clearAutoAdvance();
       this.remoteStates.clear();
       this.interpStates.clear();
       this.callbacks.onDifficultySync?.(msg.difficulty);
@@ -975,28 +1153,48 @@ export class MultiplayerClient {
       return;
     }
 
+    if (msg.type === 'advance') {
+      if (msg.roundId !== this.roundId) return;
+      this.pendingNextLevelIndex = msg.nextLevelIndex;
+      this.pendingWinnerName = msg.winnerName;
+      this.pendingAdvanceAt = Date.now() + msg.delayMs;
+      const nextName = LEVEL_METAS[msg.nextLevelIndex]?.name ?? `Niveau ${msg.nextLevelIndex + 1}`;
+      const secs = Math.max(1, Math.round(msg.delayMs / 1000));
+      this.setNotice(
+        `${msg.winnerName} a fini ! Niv. ${msg.nextLevelIndex + 1} (${nextName}) dans ${secs}s...`
+      );
+      return;
+    }
+
     if (msg.type === 'batch') {
       this.handleGuestBatch(msg.states);
       return;
     }
 
     if (msg.type === 'event' && msg.kind === 'victory' && msg.playerId !== this.localId) {
-      const suffix = typeof msg.time === 'number' ? ` (${msg.time.toFixed(1)}s)` : '';
-      this.setNotice(`${msg.name} a fini le niveau${suffix} !`);
+      if (this.pendingNextLevelIndex === null) {
+        const suffix = typeof msg.time === 'number' ? ` (${msg.time.toFixed(1)}s)` : '';
+        this.setNotice(`${msg.name} a fini le niveau${suffix} !`);
+      }
     }
   }
 
   public startLevel(levelIndex: number): void {
     if (this.role !== 'host' || this.status !== 'connected') return;
+    this.clearAutoAdvance();
+    this.roundId += 1;
+    this.advanceTriggeredForRound = -1;
     this.currentLevelIndex = levelIndex;
     this.started = true;
     this.rebuildHostRoster();
     this.broadcastControl({
       type: 'start',
       levelIndex,
+      roundId: this.roundId,
       startedAt: Date.now(),
       collisionsEnabled: this.collisionsEnabled,
       difficulty: this.difficulty,
+      progressionMode: this.progressionMode,
     });
     this.broadcastRoster();
     this.emitSnapshot();
@@ -1056,20 +1254,22 @@ export class MultiplayerClient {
     }
   }
 
-  public notifyEvent(kind: 'death' | 'victory', time?: number): void {
+  public notifyEvent(kind: 'death' | 'victory', time?: number, levelIndex?: number): void {
     if (this.status !== 'connected' || this.role === 'none') return;
+    const evLevel = levelIndex ?? this.currentLevelIndex;
     const msg: MpMessage = {
       type: 'event',
       playerId: this.localId,
       name: this.localName,
       kind,
       time,
+      levelIndex: evLevel,
+      roundId: this.roundId,
     };
     if (this.role === 'host') {
       this.broadcastControl(msg);
       if (kind === 'victory') {
-        const suffix = typeof time === 'number' ? ` (${time.toFixed(1)}s)` : '';
-        this.setNotice(`Tu as fini le niveau${suffix} !`);
+        this.triggerHostAutoAdvance(this.localName, evLevel, this.roundId);
       }
     } else if (this.hostControlConn && this.hostControlConn.open) {
       try {
@@ -1081,6 +1281,7 @@ export class MultiplayerClient {
   }
 
   public leave(preserveError = false): void {
+    this.clearAutoAdvance();
     if (this.broadcastTimer !== null) {
       window.clearInterval(this.broadcastTimer);
       this.broadcastTimer = null;

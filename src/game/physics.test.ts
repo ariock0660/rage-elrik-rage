@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyCoinPerk,
   createInitialWorld,
   getHudSnapshot,
+  killPlayer,
   resolveRemotePlayerCollisions,
   respawnPlayer,
   stepWorld,
@@ -17,28 +19,33 @@ import {
   advanceRemoteInterpolation,
   buildInviteUrl,
   canAcceptGuest,
+  canTriggerAutoAdvance,
   generateRoomCode,
   isGitHubPagesHost,
   isMultiplayerAutoEnabled,
   normalizeRoomCode,
   parseRoomCodeFromUrl,
   peerIdFromCode,
+  pickNextLevelIndex,
   upsertRemotePlayer,
 } from './multiplayer';
 import { LEVEL_COUNT } from './level';
 import { MUSIC_TRACKS, getNextTrackIndex } from './music';
 import {
+  COIN_SHIELD_COST,
   COYOTE_TIME,
   DOODLE_BOUNCE_VY,
   DOODLE_SHAFT_WIDTH,
   DOODLE_SPRING_VY,
   FREEFALL_SHAFT_WIDTH,
   InputState,
+  MAX_SHIELD_CHARGES,
   OUTFIT_COLORS,
   JUMP_BUFFER_TIME,
   PLAYER_VISUAL_H,
   PLAYER_VISUAL_W,
   RemotePlayerState,
+  SHOP_PRICES,
   TILE_SIZE,
 } from './types';
 
@@ -1018,6 +1025,123 @@ test('World 4 Doodle Jump difficulty thins spike pads and hazards from max down 
   assert.equal(easyLvl.checkpoints.length, 1);
   assert.equal(normLvl.checkpoints.length, 2);
   assert.equal(maxLvl.checkpoints.length, 3);
+});
+
+test('collecting 10 coins grants a Golden Shield that absorbs fatal hits across all 4 worlds and avoids bank farming', () => {
+  const w = createInitialWorld(null, 0, 'max');
+  w.mode = 'playing';
+
+  // Replace level coins with 10 deterministic coins near the player
+  w.level.coins = Array.from({ length: COIN_SHIELD_COST }, (_, idx) => ({
+    id: 5000 + idx,
+    x: w.player.x + w.player.w / 2,
+    y: w.player.y + w.player.h / 2,
+    r: 14,
+    kind: 'normal' as const,
+    collected: false,
+    bobOffset: 0,
+  }));
+
+  stepWorld(w, idleInput(), 1 / 60, 1024);
+  assert.equal(w.coinsCollected, COIN_SHIELD_COST);
+  assert.equal(w.newCoinsEarned, COIN_SHIELD_COST);
+  assert.equal(w.shieldCharges, 1, '10 collected coins must grant 1 Golden Shield');
+  assert.equal(w.shieldProgress, 0);
+  assert.ok(w.events.some((e) => e.type === 'shieldGain'));
+
+  // Respawn at checkpoint keeps unique coin tracking so re-grabbing coin 5000 doesn't farm bank
+  const prevBanked = w.newCoinsEarned;
+  respawnPlayer(w, true);
+  assert.equal(w.shieldCharges, 1, 'Shield survives checkpoint respawn');
+  w.player.x = w.level.coins[0].x - w.player.w / 2;
+  w.player.y = w.level.coins[0].y - w.player.h / 2;
+  stepWorld(w, idleInput(), 1 / 60, 1024);
+  assert.equal(w.newCoinsEarned, prevBanked, 'Already-earned coin id must not duplicate bank coins');
+
+  // Fatal hit consumes shield, triggers invulnerability grace period, and keeps player alive
+  killPlayer(w, w.player.x, w.player.y, 'hazard');
+  assert.equal(w.player.dead, false);
+  assert.equal(w.deaths, 0);
+  assert.equal(w.shieldCharges, 0);
+  assert.ok(w.player.invulnTimer > 0.8);
+  assert.ok(w.events.some((e) => e.type === 'shieldBreak'));
+
+  // Immediate follow-up hit during invuln grace period does NOT kill
+  killPlayer(w, w.player.x, w.player.y, 'hazard');
+  assert.equal(w.player.dead, false);
+
+  // Once invulnerability expires, hit kills normally
+  w.player.invulnTimer = 0;
+  killPlayer(w, w.player.x, w.player.y, 'hazard');
+  assert.equal(w.player.dead, true);
+  assert.equal(w.deaths, 1);
+
+  // World 4 doodle fall rescue bounces player back upward with shield
+  const wd = createInitialWorld(null, 30, 'max');
+  wd.mode = 'playing';
+  wd.shieldCharges = 1;
+  wd.player.y = wd.cameraY + 790;
+  killPlayer(wd, wd.player.x, wd.player.y, 'doodleFall');
+  assert.equal(wd.player.dead, false);
+  assert.equal(wd.shieldCharges, 0);
+  assert.ok(wd.player.vy < -700, 'Shield must launch player back up from Doodle fall');
+});
+
+test('coin shop perks validate coin balance and apply shield, mercy forgiveness, and speed boost', () => {
+  const w = createInitialWorld(null, 0, 'max');
+  w.mode = 'playing';
+
+  // Insufficient funds rejected
+  const denied = applyCoinPerk(w, 'shield', 5);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.nextCoins, 5);
+  assert.equal(w.shieldCharges, 0);
+
+  // Buy shields up to max capacity
+  let bank = SHOP_PRICES.shield * MAX_SHIELD_CHARGES + SHOP_PRICES.mercy + SHOP_PRICES.boost;
+  for (let i = 0; i < MAX_SHIELD_CHARGES; i++) {
+    const res = applyCoinPerk(w, 'shield', bank);
+    assert.equal(res.ok, true);
+    bank = res.nextCoins;
+  }
+  assert.equal(w.shieldCharges, MAX_SHIELD_CHARGES);
+  assert.equal(applyCoinPerk(w, 'shield', 99).ok, false, 'Cannot exceed MAX_SHIELD_CHARGES');
+
+  // Buy -3 deaths mercy perk
+  w.deaths = 2;
+  const mercyRes = applyCoinPerk(w, 'mercy', bank);
+  assert.equal(mercyRes.ok, true);
+  bank = mercyRes.nextCoins;
+  assert.equal(getHudSnapshot(w).displayDeaths, -1);
+
+  // Buy speed boost (cannot buy twice on same level)
+  const boostRes = applyCoinPerk(w, 'boost', bank);
+  assert.equal(boostRes.ok, true);
+  bank = boostRes.nextCoins;
+  assert.equal(w.speedBoostActive, true);
+  assert.equal(applyCoinPerk(w, 'boost', 99).ok, false);
+});
+
+test('multiplayer progression mode chooses sequential wrapping or non-repeating random and guards auto-advance idempotency', () => {
+  // Sequential advances +1 and wraps cleanly at level 40 -> 0
+  assert.equal(pickNextLevelIndex(0, 'sequential', 40), 1);
+  assert.equal(pickNextLevelIndex(19, 'sequential', 40), 20);
+  assert.equal(pickNextLevelIndex(39, 'sequential', 40), 0);
+
+  // Random never repeats the current level
+  for (let i = 0; i < 40; i++) {
+    const rngVal = (i * 0.37) % 1;
+    const next = pickNextLevelIndex(i, 'random', 40, () => rngVal);
+    assert.ok(next >= 0 && next < 40);
+    assert.notEqual(next, i, `Random next level must differ from current ${i}`);
+  }
+  assert.equal(pickNextLevelIndex(0, 'random', 1), 0);
+
+  // Auto-advance guard allows only first valid victory for the active round
+  assert.equal(canTriggerAutoAdvance(3, -1, 10, 3, 10), true);
+  assert.equal(canTriggerAutoAdvance(3, 3, 10, 3, 10), false, 'Duplicate finisher in same round ignored');
+  assert.equal(canTriggerAutoAdvance(3, -1, 10, 2, 10), false, 'Stale round packet ignored');
+  assert.equal(canTriggerAutoAdvance(3, -1, 10, 3, 9), false, 'Stale level packet ignored');
 });
 
 

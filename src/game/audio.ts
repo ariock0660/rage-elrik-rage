@@ -150,6 +150,21 @@ export class SoundEngine {
           this.tone('triangle', 260, 880, 0.22, 0.15);
           this.tone('sine', 420, 1180, 0.18, 0.11, 0.04);
           break;
+        case 'shieldGain':
+          this.tone('triangle', 587, 587, 0.09, 0.13);
+          this.tone('triangle', 880, 880, 0.1, 0.13, 0.07);
+          this.tone('sine', 1175, 1397, 0.26, 0.14, 0.14);
+          break;
+        case 'shieldBreak':
+          this.noise(0.14, 0.11);
+          this.tone('sawtooth', 760, 240, 0.22, 0.12);
+          this.tone('triangle', 520, 880, 0.16, 0.1, 0.06);
+          break;
+        case 'perkBuy':
+          this.tone('square', 784, 784, 0.07, 0.09);
+          this.tone('square', 1046, 1046, 0.12, 0.1, 0.06);
+          this.tone('triangle', 1319, 1568, 0.2, 0.12, 0.12);
+          break;
         case 'death':
           // Classic sarcastic descending troll sting
           this.tone('square', 440, 415, 0.11, 0.11);
