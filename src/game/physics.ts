@@ -36,6 +36,20 @@ import {
   MAX_FALL_SPEED,
   MAX_RUN_SPEED,
   MAX_SHIELD_CHARGES,
+  MICRO_ACCEL,
+  MICRO_BOOST_SPEED,
+  MICRO_BRAKE_DECEL,
+  MICRO_CAR_H,
+  MICRO_CAR_W,
+  MICRO_COAST_DRAG,
+  MICRO_MAX_SPEED,
+  MICRO_OFFROAD_DEATH_MARGIN,
+  MICRO_OFFROAD_DRAG,
+  MICRO_OIL_GRIP,
+  MICRO_REVERSE_SPEED,
+  MICRO_ROAD_GRIP,
+  MICRO_TURN_RATE,
+  MicroPoint,
   PLAYER_HITBOX_H,
   PLAYER_HITBOX_W,
   Particle,
@@ -159,6 +173,83 @@ export function createPlayer(spawnX: number, spawnY: number): Player {
   };
 }
 
+export interface NearestTrackPoint {
+  segIdx: number;
+  dist: number;
+  px: number;
+  py: number;
+  tx: number;
+  ty: number;
+  nx: number;
+  ny: number;
+  tangentAngle: number;
+}
+
+export function findNearestTrackPoint(
+  track: MicroPoint[],
+  x: number,
+  y: number
+): NearestTrackPoint {
+  const n = track.length;
+  if (n === 0) {
+    return { segIdx: 0, dist: 0, px: x, py: y, tx: 1, ty: 0, nx: 0, ny: 1, tangentAngle: 0 };
+  }
+  let bestSq = Infinity;
+  let bestIdx = 0;
+  let bestPx = track[0].x;
+  let bestPy = track[0].y;
+  let bestTx = 1;
+  let bestTy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = track[i];
+    const b = track[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-6 ? ((x - a.x) * dx + (y - a.y) * dy) / lenSq : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = a.x + dx * t;
+    const py = a.y + dy * t;
+    const dSq = (x - px) * (x - px) + (y - py) * (y - py);
+    if (dSq < bestSq) {
+      bestSq = dSq;
+      bestIdx = i;
+      bestPx = px;
+      bestPy = py;
+      const len = Math.sqrt(lenSq) || 1;
+      bestTx = dx / len;
+      bestTy = dy / len;
+    }
+  }
+  return {
+    segIdx: bestIdx,
+    dist: Math.sqrt(bestSq),
+    px: bestPx,
+    py: bestPy,
+    tx: bestTx,
+    ty: bestTy,
+    nx: -bestTy,
+    ny: bestTx,
+    tangentAngle: Math.atan2(bestTy, bestTx),
+  };
+}
+
+function getMicroSpawnAngle(level: LevelData, segIdx = 0): number {
+  const n = level.microTrack.length;
+  if (n < 2) return 0;
+  const a = level.microTrack[segIdx % n];
+  const b = level.microTrack[(segIdx + 1) % n];
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+function getMicroInitialCamera(level: LevelData, px: number, py: number): { x: number; y: number } {
+  return {
+    x: Math.max(0, Math.min(Math.max(0, level.width - 1280), px - 640)),
+    y: Math.max(0, Math.min(Math.max(0, level.height - 720), py - 360)),
+  };
+}
+
 export function createInitialWorld(
   bestTime: number | null = null,
   levelIndex = 0,
@@ -166,7 +257,11 @@ export function createInitialWorld(
 ): WorldState {
   const level = buildLevel(levelIndex, difficulty);
   const initialChaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
-  const initialCamY = level.doodle
+  const microCam = level.micro ? getMicroInitialCamera(level, level.spawnX, level.spawnY) : null;
+  const initialCamX = microCam ? microCam.x : 0;
+  const initialCamY = microCam
+    ? microCam.y
+    : level.doodle
     ? Math.max(0, Math.min(level.height - 720, level.spawnY - 470))
     : 0;
   return {
@@ -185,7 +280,7 @@ export function createInitialWorld(
     shieldProgress: 0,
     speedBoostActive: false,
     trapsTriggered: 0,
-    cameraX: 0,
+    cameraX: initialCamX,
     cameraY: initialCamY,
     chaseX: initialChaseX,
     scrollGraceTimer: level.scrollSpeed > 0 ? SCROLL_GRACE_TIME : 0,
@@ -200,6 +295,14 @@ export function createInitialWorld(
     activeCheckpointIndex: -1,
     checkpointReached: false,
     bestTime,
+    carAngle: level.micro ? getMicroSpawnAngle(level, 0) : 0,
+    carSpeed: 0,
+    carBoostTimer: 0,
+    carOilTimer: 0,
+    microLap: 1,
+    microTrackSeg: 0,
+    microNextGateIdx: 0,
+    microSkids: [],
   };
 }
 
@@ -226,8 +329,11 @@ export function loadLevelIntoWorld(
   world.shieldProgress = 0;
   world.speedBoostActive = false;
   world.trapsTriggered = 0;
-  world.cameraX = 0;
-  world.cameraY = level.doodle
+  const microCam = level.micro ? getMicroInitialCamera(level, level.spawnX, level.spawnY) : null;
+  world.cameraX = microCam ? microCam.x : 0;
+  world.cameraY = microCam
+    ? microCam.y
+    : level.doodle
     ? Math.max(0, Math.min(level.height - 720, level.spawnY - 470))
     : 0;
   world.chaseX = level.scrollSpeed > 0 ? level.spawnX - CHASE_START_OFFSET : -9999;
@@ -242,6 +348,14 @@ export function loadLevelIntoWorld(
   world.activeCheckpointIndex = -1;
   world.checkpointReached = false;
   world.bestTime = bestTime;
+  world.carAngle = level.micro ? getMicroSpawnAngle(level, 0) : 0;
+  world.carSpeed = 0;
+  world.carBoostTimer = 0;
+  world.carOilTimer = 0;
+  world.microLap = 1;
+  world.microTrackSeg = 0;
+  world.microNextGateIdx = 0;
+  world.microSkids = [];
   world.mode = startPlaying ? 'playing' : 'title';
 }
 
@@ -303,6 +417,10 @@ export function resetLevelEntities(level: LevelData): void {
     dh.x = dh.origX;
     dh.y = dh.origY;
   }
+  for (const mh of level.microHazards) {
+    mh.x = mh.origX;
+    mh.y = mh.origY;
+  }
   for (const c of level.coins) {
     if (c.kind === 'trap' || c.kind === 'normal') {
       c.collected = false;
@@ -325,12 +443,16 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
     keepCheckpoint && cpIdx >= 0 && cpIdx < cps.length ? cps[cpIdx] : null;
 
   const spawnX = activeCp
-    ? level.freefall || level.doodle
+    ? level.micro
+      ? activeCp.x
+      : level.freefall || level.doodle
       ? activeCp.x - PLAYER_HITBOX_W / 2
       : activeCp.x
     : level.spawnX;
   const spawnY = activeCp
-    ? level.freefall
+    ? level.micro
+      ? activeCp.y
+      : level.freefall
       ? activeCp.y - 40
       : level.doodle
       ? activeCp.y - PLAYER_HITBOX_H - 12
@@ -341,6 +463,22 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
   world.hitstopTimer = 0;
   world.shakeTrauma = 0;
   world.floatingTexts = [];
+  if (level.micro) {
+    const segIdx =
+      activeCp && cpIdx >= 0 && cpIdx < level.microCheckpointSegs.length
+        ? level.microCheckpointSegs[cpIdx]
+        : 0;
+    world.carAngle = getMicroSpawnAngle(level, segIdx);
+    world.carSpeed = 0;
+    world.carBoostTimer = 0;
+    world.carOilTimer = 0;
+    world.microTrackSeg = segIdx;
+    world.microSkids = [];
+    if (!keepCheckpoint) {
+      world.microLap = 1;
+      world.microNextGateIdx = 0;
+    }
+  }
   if (!keepCheckpoint) {
     level.checkpoint.activated = false;
     for (const c of level.checkpoints) {
@@ -365,7 +503,11 @@ export function respawnPlayer(world: WorldState, keepCheckpoint = true): void {
       c.collected = false;
     }
   }
-  if (level.doodle) {
+  if (level.micro) {
+    const mc = getMicroInitialCamera(level, spawnX, spawnY);
+    world.cameraX = mc.x;
+    world.cameraY = mc.y;
+  } else if (level.doodle) {
     world.cameraX = 0;
     world.cameraY = Math.max(0, Math.min(level.height - 720, spawnY - 470));
   } else if (level.freefall) {
@@ -397,7 +539,14 @@ function rectsOverlap(
   return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
-export type KillRescueKind = 'hazard' | 'pit' | 'chase' | 'doodleFall' | 'freefall';
+export type KillRescueKind =
+  | 'hazard'
+  | 'pit'
+  | 'chase'
+  | 'doodleFall'
+  | 'freefall'
+  | 'micro'
+  | 'microOffroad';
 
 export function applyCoinPerk(
   world: WorldState,
@@ -583,6 +732,13 @@ export function killPlayer(
       p.vy = DOODLE_SPRING_VY;
     } else if (rescueKind === 'chase') {
       p.x = Math.min(world.level.width - p.w - 16, world.chaseX + 165);
+    } else if (rescueKind === 'microOffroad') {
+      const nearest = findNearestTrackPoint(world.level.microTrack, p.x, p.y);
+      p.x = nearest.px;
+      p.y = nearest.py;
+      world.carAngle = nearest.tangentAngle;
+      p.vx = Math.cos(nearest.tangentAngle) * 120;
+      p.vy = Math.sin(nearest.tangentAngle) * 120;
     }
     return;
   }
@@ -609,6 +765,15 @@ export function killPlayer(
     } else if (rescueKind === 'freefall') {
       const center = world.level.shaftWidth / 2 - p.w / 2;
       p.vx = p.x < center ? 160 : -160;
+    } else if (rescueKind === 'micro' || rescueKind === 'microOffroad') {
+      const nearest = findNearestTrackPoint(world.level.microTrack, p.x, p.y);
+      p.x = nearest.px;
+      p.y = nearest.py;
+      world.carAngle = nearest.tangentAngle;
+      world.carSpeed = 140;
+      p.vx = Math.cos(nearest.tangentAngle) * 140;
+      p.vy = Math.sin(nearest.tangentAngle) * 140;
+      world.carOilTimer = 0;
     } else {
       p.vy = world.level.doodle ? DOODLE_SPRING_VY * 0.85 : -460;
       if (!world.level.doodle) p.jumpsRemaining = Math.max(1, p.jumpsRemaining);
@@ -675,7 +840,17 @@ export function killPlayer(
 
 export function getHudSnapshot(world: WorldState): HudSnapshot {
   let progressPct = 0;
-  if (world.level.doodle) {
+  if (world.level.micro) {
+    const n = Math.max(1, world.level.microTrack.length);
+    const totalLaps = Math.max(1, world.level.microLaps);
+    const lapFrac = Math.max(0, Math.min(1, world.microTrackSeg / n));
+    // Only count forward lap progress when heading smoothly through checkpoints
+    const cappedFrac = world.microNextGateIdx === 0 && world.microTrackSeg > n * 0.82 ? 0 : lapFrac;
+    progressPct = Math.max(
+      0,
+      Math.min(100, Math.round(((world.microLap - 1 + cappedFrac) / totalLaps) * 100))
+    );
+  } else if (world.level.doodle) {
     const maxClimb = Math.max(1, world.level.spawnY - world.level.goal.y);
     progressPct = Math.max(
       0,
@@ -707,6 +882,10 @@ export function getHudSnapshot(world: WorldState): HudSnapshot {
     isUnderground: world.level.underground,
     isFreefall: world.level.freefall,
     isDoodle: world.level.doodle,
+    isMicro: world.level.micro,
+    microLap: world.microLap,
+    microLaps: world.level.microLaps,
+    carSpeedKmh: Math.round(Math.abs(world.carSpeed) * 0.42),
     scrollSpeed: world.level.scrollSpeed,
     fallSpeed: world.level.fallSpeed,
     chaseClose,
@@ -804,6 +983,12 @@ export function stepWorld(
     if (p.respawnTimer <= 0) {
       respawnPlayer(world, true);
     }
+    return;
+  }
+
+  // Delegate World 5 Micro Machines '96 top-down tabletop racing gameplay cleanly
+  if (level.micro) {
+    stepMicroWorld(world, input, dt);
     return;
   }
 
@@ -1722,6 +1907,264 @@ function stepDoodleWorld(world: WorldState, input: InputState, dt: number): void
   }
 }
 
+// ── World 5: Micro Machines '96 Top-Down Arcade Car Physics ─────────────────
+
+function stepMicroWorld(world: WorldState, input: InputState, dt: number): void {
+  const { level, player: p } = world;
+  p.aliveTime += dt;
+  p.animTime += dt;
+  if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+  if (world.carBoostTimer > 0) world.carBoostTimer = Math.max(0, world.carBoostTimer - dt);
+  if (world.carOilTimer > 0) world.carOilTimer = Math.max(0, world.carOilTimer - dt);
+
+  const prevX = p.x;
+  const prevY = p.y;
+  const prevSeg = world.microTrackSeg;
+
+  // Steering input (always slightly responsive, crispest when rolling)
+  const steer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const cos = Math.cos(world.carAngle);
+  const sin = Math.sin(world.carAngle);
+  let fwd = p.vx * cos + p.vy * sin;
+  let lat = -p.vx * sin + p.vy * cos;
+
+  const speedRatio = Math.min(1, Math.abs(fwd) / 140);
+  const steerDir = fwd < -20 ? -1 : 1;
+  const steerMult = world.carOilTimer > 0 ? 1.4 : 0.48 + 0.62 * speedRatio;
+  world.carAngle += steer * MICRO_TURN_RATE * steerMult * steerDir * dt;
+
+  // Check surface under car
+  const nearest = findNearestTrackPoint(level.microTrack, p.x, p.y);
+  const onRoad = nearest.dist <= level.microRoadHalfW;
+
+  // Update moving tabletop ball hazards & check surface/lethal interactions
+  let inOil = world.carOilTimer > 0;
+  let inGlue = false;
+  const carRadius = Math.max(MICRO_CAR_H, MICRO_CAR_W) * 0.44;
+  for (const h of level.microHazards) {
+    if (h.kind === 'ball' && h.moveAmp > 0) {
+      const offset = Math.sin(world.elapsedTime * h.moveSpeed + h.movePhase) * h.moveAmp;
+      h.x = h.origX + Math.cos(h.angle) * offset;
+      h.y = h.origY + Math.sin(h.angle) * offset;
+    }
+    const d = Math.hypot(p.x - h.x, p.y - h.y);
+    if (h.kind === 'boost' && d < h.r + 14) {
+      if (world.carBoostTimer < 0.4) {
+        world.events.push({ type: 'boostPad', x: h.x, y: h.y });
+        spawnBurst(world.particles, p.x, p.y, 10, '#38bdf8', 170, 0, 4.5);
+      }
+      world.carBoostTimer = 0.72;
+      fwd = Math.max(fwd, MICRO_BOOST_SPEED * 0.92);
+    } else if (h.kind === 'oil' && d < h.r + 8) {
+      if (world.carOilTimer <= 0.05) {
+        world.events.push({ type: 'oilSlip', x: h.x, y: h.y });
+        world.trapsTriggered += 1;
+        spawnBurst(world.particles, p.x, p.y, 7, '#1e293b', 110, 0, 4);
+      }
+      world.carOilTimer = 0.78;
+      inOil = true;
+    } else if (h.kind === 'glue' && d < h.r + 8) {
+      inGlue = true;
+    } else if ((h.kind === 'tack' || h.kind === 'ball') && d < h.r + carRadius * 0.85) {
+      killPlayer(world, h.x, h.y, 'micro');
+      return;
+    }
+  }
+
+  // Re-project velocity onto updated facing angle so steering bends trajectory cleanly
+  const nCos = Math.cos(world.carAngle);
+  const nSin = Math.sin(world.carAngle);
+  const maxSpeedBase = world.speedBoostActive ? MICRO_MAX_SPEED * 1.18 : MICRO_MAX_SPEED;
+  const targetMax =
+    world.carBoostTimer > 0
+      ? MICRO_BOOST_SPEED
+      : inGlue
+      ? maxSpeedBase * 0.52
+      : onRoad
+      ? maxSpeedBase
+      : maxSpeedBase * MICRO_OFFROAD_DRAG;
+
+  const gas = input.jumpHeld; // Up / W / Z / Space
+  const brake = input.down; // Down / S
+
+  if (gas) {
+    fwd += MICRO_ACCEL * (world.carBoostTimer > 0 ? 1.55 : inGlue ? 0.65 : 1) * dt;
+  } else if (brake) {
+    fwd -= MICRO_BRAKE_DECEL * dt;
+  } else {
+    if (fwd > 0) fwd = Math.max(0, fwd - MICRO_COAST_DRAG * dt);
+    else if (fwd < 0) fwd = Math.min(0, fwd + MICRO_COAST_DRAG * dt);
+  }
+
+  // Clamp forward speed smoothly (let boost pad coast down cleanly when timer expires)
+  const cap = world.carBoostTimer > 0 ? MICRO_BOOST_SPEED : targetMax;
+  if (fwd > cap) {
+    fwd = Math.max(cap, fwd - 360 * dt);
+  }
+  if (fwd < -MICRO_REVERSE_SPEED) fwd = -MICRO_REVERSE_SPEED;
+
+  // Lateral grip / arcade drift damping
+  const grip = inOil ? MICRO_OIL_GRIP : onRoad ? MICRO_ROAD_GRIP : MICRO_ROAD_GRIP * 0.72;
+  lat *= Math.exp(-grip * dt);
+
+  p.vx = nCos * fwd - nSin * lat;
+  p.vy = nSin * fwd + nCos * lat;
+  world.carSpeed = fwd;
+
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+
+  // Gentle oil wobble visual cue
+  if (world.carOilTimer > 0 && Math.abs(fwd) > 40) {
+    world.carAngle += Math.sin(world.elapsedTime * 22) * 0.9 * dt;
+  }
+
+  // Emit drift skid marks & dust particles
+  for (let i = world.microSkids.length - 1; i >= 0; i--) {
+    world.microSkids[i].life -= dt;
+    if (world.microSkids[i].life <= 0) {
+      world.microSkids.splice(i, 1);
+    }
+  }
+  if ((Math.abs(lat) > 78 || inOil) && Math.hypot(p.vx, p.vy) > 95) {
+    const backX = -nCos * 9;
+    const backY = -nSin * 9;
+    const sideX = -nSin * 6;
+    const sideY = nCos * 6;
+    world.microSkids.push({
+      x1: prevX + backX + sideX,
+      y1: prevY + backY + sideY,
+      x2: p.x + backX + sideX,
+      y2: p.y + backY + sideY,
+      life: 2.8,
+      maxLife: 2.8,
+    });
+    world.microSkids.push({
+      x1: prevX + backX - sideX,
+      y1: prevY + backY - sideY,
+      x2: p.x + backX - sideX,
+      y2: p.y + backY - sideY,
+      life: 2.8,
+      maxLife: 2.8,
+    });
+    if (world.microSkids.length > 140) {
+      world.microSkids.splice(0, world.microSkids.length - 140);
+    }
+  }
+  if (!onRoad && Math.hypot(p.vx, p.vy) > 70 && Math.random() < 0.35) {
+    spawnParticle(world.particles, {
+      x: p.x - nCos * 12 + (Math.random() - 0.5) * 8,
+      y: p.y - nSin * 12 + (Math.random() - 0.5) * 8,
+      vx: (Math.random() - 0.5) * 40,
+      vy: (Math.random() - 0.5) * 40,
+      size: 4 + Math.random() * 3,
+      color: '#d6cbb8',
+      maxLife: 0.32,
+      gravity: 0,
+      shape: 'circle',
+    });
+  }
+  if (world.carBoostTimer > 0 && Math.random() < 0.7) {
+    spawnParticle(world.particles, {
+      x: p.x - nCos * 15,
+      y: p.y - nSin * 15,
+      vx: -nCos * 90 + (Math.random() - 0.5) * 35,
+      vy: -nSin * 90 + (Math.random() - 0.5) * 35,
+      size: 5 + Math.random() * 3,
+      color: Math.random() < 0.5 ? '#38bdf8' : '#fde047',
+      maxLife: 0.22,
+      gravity: 0,
+      shape: 'circle',
+    });
+  }
+
+  // Keep car inside world bounds; plunging off table edge kills (or shield rescues)
+  const postNearest = findNearestTrackPoint(level.microTrack, p.x, p.y);
+  world.microTrackSeg = postNearest.segIdx;
+
+  if (postNearest.dist > level.microRoadHalfW + MICRO_OFFROAD_DEATH_MARGIN) {
+    killPlayer(world, p.x, p.y, 'microOffroad');
+    return;
+  }
+
+  // Collect coins
+  for (const c of level.coins) {
+    if (c.collected) continue;
+    if (Math.hypot(p.x - c.x, p.y - c.y) < c.r + 18) {
+      collectCoin(world, c);
+    }
+  }
+
+  // Ordered anti-cheat checkpoint gate tracking
+  const cps = level.checkpoints.length > 0 ? level.checkpoints : [level.checkpoint];
+  const n = Math.max(1, level.microTrack.length);
+  if (world.microNextGateIdx < level.microCheckpointSegs.length) {
+    const gateSeg = level.microCheckpointSegs[world.microNextGateIdx];
+    const diff = Math.abs(postNearest.segIdx - gateSeg);
+    const segDist = Math.min(diff, n - diff);
+    if (segDist <= 5 && postNearest.dist <= level.microRoadHalfW + 26) {
+      const cp = cps[world.microNextGateIdx];
+      if (cp && !cp.activated) {
+        cp.activated = true;
+        world.activeCheckpointIndex = world.microNextGateIdx;
+        world.checkpointReached = true;
+        world.events.push({ type: 'checkpoint', x: cp.x, y: cp.y });
+        spawnBurst(world.particles, cp.x, cp.y, 12, '#34d399', 150, 0, 5);
+        world.floatingTexts.push({
+          x: cp.x,
+          y: cp.y - 26,
+          text: `Check ${world.microNextGateIdx + 1}/${cps.length} !`,
+          color: '#6ee7b7',
+          life: 1.0,
+          maxLife: 1.0,
+        });
+      }
+      world.microNextGateIdx += 1;
+    }
+  }
+
+  // Crossing start/finish line after all ordered checkpoints completes a lap
+  const crossedFinish =
+    prevSeg > n * 0.78 && postNearest.segIdx < n * 0.22;
+  if (crossedFinish && world.microNextGateIdx >= level.microCheckpointSegs.length) {
+    if (world.microLap >= level.microLaps) {
+      level.goal.reached = true;
+      world.mode = 'victory';
+      world.events.push({ type: 'victory', x: p.x, y: p.y });
+      spawnBurst(world.particles, p.x, p.y, 26, '#fde047', 240, 0, 6);
+      return;
+    }
+    world.microLap += 1;
+    world.microNextGateIdx = 0;
+    for (const cp of cps) cp.activated = false;
+    world.events.push({ type: 'lapComplete', x: p.x, y: p.y });
+    spawnBurst(world.particles, p.x, p.y, 16, '#38bdf8', 190, 0, 5);
+    world.floatingTexts.push({
+      x: p.x,
+      y: p.y - 34,
+      text: world.microLap === level.microLaps ? 'Dernier tour !' : `Tour ${world.microLap}/${level.microLaps} !`,
+      color: '#fde047',
+      life: 1.4,
+      maxLife: 1.4,
+    });
+  }
+
+  // Smooth top-down look-ahead camera centered on the miniature car
+  const lookAheadX = p.vx * 0.28;
+  const lookAheadY = p.vy * 0.28;
+  const targetCamX = Math.max(
+    0,
+    Math.min(Math.max(0, level.width - 1280), p.x + lookAheadX - 640)
+  );
+  const targetCamY = Math.max(
+    0,
+    Math.min(Math.max(0, level.height - 720), p.y + lookAheadY - 360)
+  );
+  const camLerp = Math.min(1, dt * 8.5);
+  world.cameraX += (targetCamX - world.cameraX) * camLerp;
+  world.cameraY += (targetCamY - world.cameraY) * camLerp;
+}
+
 /**
  * Resolves optional arcade player-vs-player collisions between the local player
  * and connected remote friends on the same level (head-stomp boost + playful bump).
@@ -1737,6 +2180,29 @@ export function resolveRemotePlayerCollisions(
   const p = world.player;
   const level = world.level;
   let hits = 0;
+
+  // World 5: top-down radial miniature car bumper collisions!
+  if (level.micro) {
+    const minDist = 26;
+    for (const rp of remotePlayers) {
+      if (rp.levelIndex !== level.index || rp.dead || rp.finished) continue;
+      const dx = p.x - rp.x;
+      const dy = p.y - rp.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.01 && d < minDist) {
+        hits += 1;
+        const nx = dx / d;
+        const ny = dy / d;
+        const push = (minDist - d) + 2;
+        p.x += nx * push;
+        p.y += ny * push;
+        p.vx += nx * 170;
+        p.vy += ny * 170;
+        spawnBurst(world.particles, (p.x + rp.x) / 2, (p.y + rp.y) / 2, 6, rp.color, 130, 0, 4);
+      }
+    }
+    return hits;
+  }
 
   for (const rp of remotePlayers) {
     if (rp.levelIndex !== level.index || rp.dead || rp.finished) continue;

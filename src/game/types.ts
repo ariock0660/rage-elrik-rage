@@ -23,6 +23,21 @@ export const DOODLE_SPRING_VY = -1045; // ~359px super spring launch
 export const DOODLE_MAX_FALL_SPEED = 820;
 export const DOODLE_FAST_FALL_MULT = 1.38;
 
+// World 5 Micro Machines '96 top-down tabletop racing constants
+export const MICRO_CAR_W = 28;
+export const MICRO_CAR_H = 16;
+export const MICRO_MAX_SPEED = 395;
+export const MICRO_BOOST_SPEED = 590;
+export const MICRO_REVERSE_SPEED = 140;
+export const MICRO_ACCEL = 420;
+export const MICRO_BRAKE_DECEL = 520;
+export const MICRO_COAST_DRAG = 190;
+export const MICRO_TURN_RATE = 3.15; // rad/s crisp arcade steering
+export const MICRO_ROAD_GRIP = 7.6; // high lateral grip on tabletop track
+export const MICRO_OIL_GRIP = 1.5; // slippery troll oil slick slide
+export const MICRO_OFFROAD_DRAG = 0.52; // speed multiplier outside road curbs
+export const MICRO_OFFROAD_DEATH_MARGIN = 115; // falling off table edge beyond curb
+
 // Player physics constants
 export const PLAYER_VISUAL_W = 54;
 export const PLAYER_VISUAL_H = 66;
@@ -205,6 +220,75 @@ export interface DoodleHazard {
   movePhase: number;
 }
 
+// ── World 5: Micro Machines '96 Tabletop Track Types ────────────────────────
+
+export interface MicroPoint {
+  x: number;
+  y: number;
+}
+
+export type MicroTableStyle =
+  | 'wood'
+  | 'picnic'
+  | 'felt'
+  | 'workbench'
+  | 'notebook'
+  | 'diner'
+  | 'garden'
+  | 'cork'
+  | 'garage'
+  | 'velvet';
+
+export type MicroHazardKind = 'oil' | 'glue' | 'boost' | 'tack' | 'ball';
+
+export interface MicroHazard {
+  id: number;
+  kind: MicroHazardKind;
+  x: number;
+  y: number;
+  origX: number;
+  origY: number;
+  r: number;
+  angle: number; // Direction for boost pads / moving balls
+  moveAmp: number;
+  moveSpeed: number;
+  movePhase: number;
+}
+
+export type MicroPropKind =
+  | 'pencil'
+  | 'eraser'
+  | 'mug'
+  | 'ruler'
+  | 'domino'
+  | 'die'
+  | 'plate'
+  | 'crayon'
+  | 'nut'
+  | 'pot'
+  | 'paperclip'
+  | 'coaster'
+  | 'trophy'
+  | 'chip';
+
+export interface MicroProp {
+  kind: MicroPropKind;
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+  color: string;
+}
+
+export interface MicroSkidMark {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface Coin {
   id: number;
   x: number;
@@ -317,6 +401,9 @@ export type GameEventType =
   | 'shieldGain'
   | 'shieldBreak'
   | 'perkBuy'
+  | 'boostPad'
+  | 'oilSlip'
+  | 'lapComplete'
   | 'death'
   | 'victory';
 
@@ -353,6 +440,14 @@ export interface LevelData {
   freefall: boolean;
   fallSpeed: number; // px/s vertical descent speed (World 3)
   doodle: boolean; // Vertical auto-bounce notebook tower (World 4)
+  micro: boolean; // Top-down Micro Machines '96 tabletop race (World 5)
+  microLaps: number;
+  microRoadHalfW: number;
+  microTableStyle: MicroTableStyle;
+  microTrack: MicroPoint[]; // Closed loop sampled track centerline
+  microCheckpointSegs: number[]; // Ordered segment indices along loop for anti-cheat & respawn
+  microHazards: MicroHazard[];
+  microProps: MicroProp[];
   shaftWidth: number; // Used for free-fall & doodle vertical shafts
   width: number;
   height: number;
@@ -402,6 +497,15 @@ export interface WorldState {
   events: GameEvent[];
   activeCheckpointIndex: number; // -1 = none, else furthest activated checkpoint index
   checkpointReached: boolean;
+  // World 5 Micro Machines '96 runtime race state
+  carAngle: number;
+  carSpeed: number;
+  carBoostTimer: number;
+  carOilTimer: number;
+  microLap: number; // Current lap (1..microLaps)
+  microTrackSeg: number; // Closest track segment index for progress & lap validation
+  microNextGateIdx: number; // Ordered checkpoint gate required before finish line counts
+  microSkids: MicroSkidMark[];
   bestTime: number | null;
 }
 
@@ -414,6 +518,10 @@ export interface HudSnapshot {
   isUnderground: boolean;
   isFreefall: boolean;
   isDoodle: boolean;
+  isMicro: boolean;
+  microLap: number;
+  microLaps: number;
+  carSpeedKmh: number;
   scrollSpeed: number;
   fallSpeed: number;
   chaseClose: boolean;
@@ -516,6 +624,7 @@ export interface RemotePlayerState {
   levelIndex: number;
   finished: boolean;
   finishTime: number | null;
+  carAngle?: number;
   lastUpdated: number;
 }
 

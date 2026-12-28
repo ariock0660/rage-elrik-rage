@@ -11,6 +11,12 @@ import {
   GROUND_ROW,
   LevelData,
   LevelTheme,
+  MicroHazard,
+  MicroHazardKind,
+  MicroPoint,
+  MicroProp,
+  MicroPropKind,
+  MicroTableStyle,
   MovingPlatform,
   PLAYER_HITBOX_H,
   PLAYER_HITBOX_W,
@@ -100,6 +106,9 @@ export interface LevelMeta {
   fallSpeed?: number; // px/s vertical free-fall speed (World 3)
   doodle?: boolean; // Doodle Jump ascending notebook world (World 4)
   doodleHeight?: number; // Total vertical climb height in px
+  micro?: boolean; // Micro Machines '96 top-down tabletop racing world (World 5)
+  microLaps?: number; // Number of laps required to finish
+  microTableStyle?: MicroTableStyle; // Tabletop surface theme
 }
 
 const THEME_MEADOW: LevelTheme = {
@@ -285,6 +294,78 @@ const THEME_BOSS_PAD: LevelTheme = {
   hillDark: '#e2d0f2',
 };
 
+// World 5 Micro Machines '96 tabletop palettes
+const THEME_MICRO_WOOD: LevelTheme = {
+  skyTop: '#92400e',
+  skyMid: '#b45309',
+  skyBot: '#78350f',
+  hillLight: '#d97706',
+  hillDark: '#451a03',
+};
+const THEME_MICRO_PICNIC: LevelTheme = {
+  skyTop: '#dc2626',
+  skyMid: '#fef2f2',
+  skyBot: '#b91c1c',
+  hillLight: '#f87171',
+  hillDark: '#7f1d1d',
+};
+const THEME_MICRO_FELT: LevelTheme = {
+  skyTop: '#065f46',
+  skyMid: '#047857',
+  skyBot: '#064e3b',
+  hillLight: '#10b981',
+  hillDark: '#022c22',
+};
+const THEME_MICRO_WORKBENCH: LevelTheme = {
+  skyTop: '#334155',
+  skyMid: '#475569',
+  skyBot: '#1e293b',
+  hillLight: '#64748b',
+  hillDark: '#0f172a',
+};
+const THEME_MICRO_NOTEBOOK: LevelTheme = {
+  skyTop: '#2563eb',
+  skyMid: '#f8fafc',
+  skyBot: '#e2e8f0',
+  hillLight: '#93c5fd',
+  hillDark: '#cbd5e1',
+};
+const THEME_MICRO_DINER: LevelTheme = {
+  skyTop: '#0891b2',
+  skyMid: '#ecfeff',
+  skyBot: '#155e75',
+  hillLight: '#22d3ee',
+  hillDark: '#164e63',
+};
+const THEME_MICRO_GARDEN: LevelTheme = {
+  skyTop: '#16a34a',
+  skyMid: '#22c55e',
+  skyBot: '#15803d',
+  hillLight: '#4ade80',
+  hillDark: '#14532d',
+};
+const THEME_MICRO_CORK: LevelTheme = {
+  skyTop: '#a16207',
+  skyMid: '#ca8a04',
+  skyBot: '#713f12',
+  hillLight: '#eab308',
+  hillDark: '#422006',
+};
+const THEME_MICRO_GARAGE: LevelTheme = {
+  skyTop: '#3f3f46',
+  skyMid: '#52525b',
+  skyBot: '#27272a',
+  hillLight: '#71717a',
+  hillDark: '#18181b',
+};
+const THEME_MICRO_VELVET: LevelTheme = {
+  skyTop: '#7e22ce',
+  skyMid: '#581c87',
+  skyBot: '#3b0764',
+  hillLight: '#a855f7',
+  hillDark: '#1e1b4b',
+};
+
 export const LEVEL_METAS: LevelMeta[] = [
   { index: 0, name: 'Prairie piégée', difficulty: 'Moyen', theme: THEME_MEADOW },
   { index: 1, name: 'Pluie de blocs', difficulty: 'Moyen+', theme: THEME_MEADOW },
@@ -329,6 +410,17 @@ export const LEVEL_METAS: LevelMeta[] = [
   { index: 37, name: 'Ascension folle', difficulty: 'Sadique', theme: THEME_CHALK_PAD, doodle: true, doodleHeight: 6000 },
   { index: 38, name: 'Cahier d’Elrik', difficulty: 'Infernal', theme: THEME_MAGMA_PAD, doodle: true, doodleHeight: 6400 },
   { index: 39, name: 'Sommet ultime', difficulty: 'Ultime', theme: THEME_BOSS_PAD, doodle: true, doodleHeight: 6800 },
+  // 10 World 5 Micro Machines '96 tabletop racing circuits!
+  { index: 40, name: 'Bureau d’Elrik', difficulty: 'Moyen+', theme: THEME_MICRO_WOOD, micro: true, microLaps: 2, microTableStyle: 'wood' },
+  { index: 41, name: 'Table du petit-déj', difficulty: 'Difficile-', theme: THEME_MICRO_PICNIC, micro: true, microLaps: 2, microTableStyle: 'picnic' },
+  { index: 42, name: 'Tapis de billard', difficulty: 'Difficile', theme: THEME_MICRO_FELT, micro: true, microLaps: 2, microTableStyle: 'felt' },
+  { index: 43, name: 'Atelier bricolage', difficulty: 'Difficile+', theme: THEME_MICRO_WORKBENCH, micro: true, microLaps: 2, microTableStyle: 'workbench' },
+  { index: 44, name: 'Trousse d’école', difficulty: 'Très difficile', theme: THEME_MICRO_NOTEBOOK, micro: true, microLaps: 3, microTableStyle: 'notebook' },
+  { index: 45, name: 'Comptoir rétro', difficulty: 'Très difficile+', theme: THEME_MICRO_DINER, micro: true, microLaps: 3, microTableStyle: 'diner' },
+  { index: 46, name: 'Jardin miniature', difficulty: 'Extrême', theme: THEME_MICRO_GARDEN, micro: true, microLaps: 3, microTableStyle: 'garden' },
+  { index: 47, name: 'Circuit de liège', difficulty: 'Sadique', theme: THEME_MICRO_CORK, micro: true, microLaps: 3, microTableStyle: 'cork' },
+  { index: 48, name: 'Garage d’Elrik', difficulty: 'Infernal', theme: THEME_MICRO_GARAGE, micro: true, microLaps: 3, microTableStyle: 'garage' },
+  { index: 49, name: 'Grand Prix ultime', difficulty: 'Ultime', theme: THEME_MICRO_VELVET, micro: true, microLaps: 3, microTableStyle: 'velvet' },
 ];
 
 export const LEVEL_COUNT = LEVEL_METAS.length;
@@ -1537,6 +1629,14 @@ function buildFreefallLevel(meta: LevelMeta): LevelData {
     freefall: true,
     fallSpeed: meta.fallSpeed ?? 260,
     doodle: false,
+    micro: false,
+    microLaps: 0,
+    microRoadHalfW: 0,
+    microTableStyle: 'wood',
+    microTrack: [],
+    microCheckpointSegs: [],
+    microHazards: [],
+    microProps: [],
     shaftWidth: FREEFALL_SHAFT_WIDTH,
     width: FREEFALL_SHAFT_WIDTH,
     height: goalY + TILE_SIZE * 4,
@@ -1812,6 +1912,14 @@ function buildDoodleLevel(meta: LevelMeta): LevelData {
     freefall: false,
     fallSpeed: 0,
     doodle: true,
+    micro: false,
+    microLaps: 0,
+    microRoadHalfW: 0,
+    microTableStyle: 'wood',
+    microTrack: [],
+    microCheckpointSegs: [],
+    microHazards: [],
+    microProps: [],
     shaftWidth: shaftW,
     width: shaftW,
     height: totalHeight,
@@ -1832,6 +1940,454 @@ function buildDoodleLevel(meta: LevelMeta): LevelData {
       x: shaftW / 2,
       y: goalY,
       poleHeight: 150,
+      reached: false,
+      wavePhase: 0,
+    },
+  };
+}
+
+// ── World 5: Micro Machines '96 Tabletop Track Generator (Levels 41–50) ─────
+
+function sampleClosedLoop(controlPts: MicroPoint[], samplesPerSeg: number): MicroPoint[] {
+  const n = controlPts.length;
+  const out: MicroPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = controlPts[(i - 1 + n) % n];
+    const p1 = controlPts[i];
+    const p2 = controlPts[(i + 1) % n];
+    const p3 = controlPts[(i + 2) % n];
+    for (let s = 0; s < samplesPerSeg; s++) {
+      const t = s / samplesPerSeg;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      // Uniform Catmull-Rom closed loop interpolation
+      const x =
+        0.5 *
+        (2 * p1.x +
+          (-p0.x + p2.x) * t +
+          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+      const y =
+        0.5 *
+        (2 * p1.y +
+          (-p0.y + p2.y) * t +
+          (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+          (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+      out.push({ x, y });
+    }
+  }
+  return out;
+}
+
+function minDistToTrackPts(pts: MicroPoint[], x: number, y: number): number {
+  let bestSq = Infinity;
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 1e-6 ? ((x - a.x) * dx + (y - a.y) * dy) / lenSq : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = a.x + dx * t;
+    const py = a.y + dy * t;
+    const dSq = (x - px) * (x - px) + (y - py) * (y - py);
+    if (dSq < bestSq) bestSq = dSq;
+  }
+  return Math.sqrt(bestSq);
+}
+
+const MICRO_TRACK_DESIGNS: {
+  roadHalfW: number;
+  pts: MicroPoint[];
+}[] = [
+  // 41: Bureau d'Elrik — classic friendly tabletop oval with sweeping right chicane
+  {
+    roadHalfW: 86,
+    pts: [
+      { x: 900, y: 1280 },
+      { x: 1520, y: 1280 },
+      { x: 1960, y: 1080 },
+      { x: 1980, y: 660 },
+      { x: 1540, y: 440 },
+      { x: 1080, y: 620 },
+      { x: 640, y: 480 },
+      { x: 380, y: 800 },
+      { x: 460, y: 1180 },
+    ],
+  },
+  // 42: Table du petit-déj — wide kidney circuit with sweeping hairpin
+  {
+    roadHalfW: 84,
+    pts: [
+      { x: 860, y: 1360 },
+      { x: 1560, y: 1360 },
+      { x: 2080, y: 1120 },
+      { x: 2040, y: 620 },
+      { x: 1560, y: 380 },
+      { x: 1180, y: 540 },
+      { x: 1040, y: 860 },
+      { x: 680, y: 880 },
+      { x: 480, y: 580 },
+      { x: 340, y: 980 },
+      { x: 460, y: 1300 },
+    ],
+  },
+  // 43: Tapis de billard — long fast straights + tight corner pockets
+  {
+    roadHalfW: 82,
+    pts: [
+      { x: 980, y: 1420 },
+      { x: 1760, y: 1420 },
+      { x: 2180, y: 1160 },
+      { x: 2180, y: 620 },
+      { x: 1780, y: 380 },
+      { x: 1120, y: 380 },
+      { x: 860, y: 640 },
+      { x: 520, y: 480 },
+      { x: 340, y: 840 },
+      { x: 460, y: 1280 },
+    ],
+  },
+  // 44: Atelier bricolage — technical S-curves around workbench
+  {
+    roadHalfW: 80,
+    pts: [
+      { x: 920, y: 1480 },
+      { x: 1620, y: 1480 },
+      { x: 2120, y: 1260 },
+      { x: 2140, y: 880 },
+      { x: 1700, y: 740 },
+      { x: 1960, y: 420 },
+      { x: 1400, y: 340 },
+      { x: 960, y: 560 },
+      { x: 560, y: 420 },
+      { x: 340, y: 780 },
+      { x: 560, y: 1120 },
+      { x: 440, y: 1380 },
+    ],
+  },
+  // 45: Trousse d'école — notebook grand loop with double hairpin
+  {
+    roadHalfW: 79,
+    pts: [
+      { x: 1020, y: 1520 },
+      { x: 1760, y: 1520 },
+      { x: 2240, y: 1280 },
+      { x: 2240, y: 780 },
+      { x: 1860, y: 440 },
+      { x: 1400, y: 420 },
+      { x: 1240, y: 820 },
+      { x: 920, y: 920 },
+      { x: 820, y: 480 },
+      { x: 440, y: 460 },
+      { x: 340, y: 940 },
+      { x: 480, y: 1400 },
+    ],
+  },
+  // 46: Comptoir rétro — diner fast outer loop + dipping inner bay
+  {
+    roadHalfW: 78,
+    pts: [
+      { x: 1040, y: 1540 },
+      { x: 1820, y: 1540 },
+      { x: 2320, y: 1280 },
+      { x: 2340, y: 720 },
+      { x: 1960, y: 380 },
+      { x: 1440, y: 380 },
+      { x: 1180, y: 660 },
+      { x: 960, y: 400 },
+      { x: 480, y: 420 },
+      { x: 340, y: 820 },
+      { x: 660, y: 1060 },
+      { x: 420, y: 1360 },
+    ],
+  },
+  // 47: Jardin miniature — winding botanical loop
+  {
+    roadHalfW: 76,
+    pts: [
+      { x: 1000, y: 1580 },
+      { x: 1760, y: 1580 },
+      { x: 2280, y: 1380 },
+      { x: 2340, y: 940 },
+      { x: 1880, y: 860 },
+      { x: 2140, y: 460 },
+      { x: 1560, y: 360 },
+      { x: 1180, y: 620 },
+      { x: 780, y: 380 },
+      { x: 380, y: 600 },
+      { x: 360, y: 1080 },
+      { x: 680, y: 1260 },
+      { x: 480, y: 1480 },
+    ],
+  },
+  // 48: Circuit de liège — wide Grand Prix corkboard track
+  {
+    roadHalfW: 75,
+    pts: [
+      { x: 1100, y: 1600 },
+      { x: 1920, y: 1600 },
+      { x: 2420, y: 1320 },
+      { x: 2400, y: 760 },
+      { x: 2020, y: 420 },
+      { x: 1560, y: 440 },
+      { x: 1440, y: 880 },
+      { x: 1080, y: 980 },
+      { x: 960, y: 440 },
+      { x: 520, y: 420 },
+      { x: 340, y: 840 },
+      { x: 560, y: 1260 },
+      { x: 480, y: 1500 },
+    ],
+  },
+  // 49: Garage d'Elrik — sharp switchbacks + rapid straightaways
+  {
+    roadHalfW: 74,
+    pts: [
+      { x: 1120, y: 1640 },
+      { x: 1960, y: 1640 },
+      { x: 2460, y: 1360 },
+      { x: 2440, y: 940 },
+      { x: 1980, y: 880 },
+      { x: 2280, y: 480 },
+      { x: 1760, y: 360 },
+      { x: 1360, y: 660 },
+      { x: 1120, y: 380 },
+      { x: 560, y: 420 },
+      { x: 340, y: 840 },
+      { x: 740, y: 1120 },
+      { x: 420, y: 1420 },
+    ],
+  },
+  // 50: Grand Prix ultime — legendary championship velvet circuit
+  {
+    roadHalfW: 73,
+    pts: [
+      { x: 1140, y: 1680 },
+      { x: 2040, y: 1680 },
+      { x: 2540, y: 1380 },
+      { x: 2520, y: 860 },
+      { x: 2140, y: 760 },
+      { x: 2380, y: 420 },
+      { x: 1780, y: 340 },
+      { x: 1460, y: 680 },
+      { x: 1140, y: 420 },
+      { x: 720, y: 380 },
+      { x: 360, y: 680 },
+      { x: 640, y: 1020 },
+      { x: 360, y: 1340 },
+      { x: 560, y: 1580 },
+    ],
+  },
+];
+
+const MICRO_STYLE_PROPS: Record<MicroTableStyle, { kinds: MicroPropKind[]; colors: string[] }> = {
+  wood: { kinds: ['pencil', 'eraser', 'mug', 'ruler', 'paperclip'], colors: ['#f59e0b', '#ec4899', '#38bdf8', '#fde68a', '#94a3b8'] },
+  picnic: { kinds: ['plate', 'mug', 'coaster', 'chip', 'die'], colors: ['#f8fafc', '#ef4444', '#facc15', '#fb923c', '#22c55e'] },
+  felt: { kinds: ['domino', 'die', 'chip', 'coaster', 'trophy'], colors: ['#f8fafc', '#ef4444', '#3b82f6', '#eab308', '#a855f7'] },
+  workbench: { kinds: ['nut', 'ruler', 'pencil', 'paperclip', 'eraser'], colors: ['#cbd5e1', '#facc15', '#ef4444', '#94a3b8', '#f97316'] },
+  notebook: { kinds: ['pencil', 'crayon', 'eraser', 'ruler', 'paperclip'], colors: ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#ec4899'] },
+  diner: { kinds: ['plate', 'mug', 'coaster', 'chip', 'die'], colors: ['#22d3ee', '#f43f5e', '#fef08a', '#f8fafc', '#fb923c'] },
+  garden: { kinds: ['pot', 'plate', 'coaster', 'crayon', 'die'], colors: ['#c2410c', '#4ade80', '#fde047', '#f472b6', '#38bdf8'] },
+  cork: { kinds: ['paperclip', 'ruler', 'pencil', 'domino', 'coaster'], colors: ['#eab308', '#fb923c', '#ef4444', '#f8fafc', '#3b82f6'] },
+  garage: { kinds: ['nut', 'coaster', 'ruler', 'trophy', 'chip'], colors: ['#94a3b8', '#facc15', '#ef4444', '#38bdf8', '#f97316'] },
+  velvet: { kinds: ['trophy', 'chip', 'die', 'domino', 'coaster'], colors: ['#facc15', '#a855f7', '#ec4899', '#f8fafc', '#22d3ee'] },
+};
+
+function buildMicroLevel(meta: LevelMeta): LevelData {
+  const tier = Math.max(0, Math.min(9, meta.index - 40));
+  const design = MICRO_TRACK_DESIGNS[tier];
+  const style = meta.microTableStyle ?? 'wood';
+  const laps = meta.microLaps ?? (tier < 4 ? 2 : 3);
+  const track = sampleClosedLoop(design.pts, 14);
+  const n = track.length;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of track) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const worldPad = 420;
+  const shiftX = worldPad - minX;
+  const shiftY = worldPad - minY;
+  for (const p of track) {
+    p.x += shiftX;
+    p.y += shiftY;
+  }
+  const width = Math.ceil(maxX - minX + worldPad * 2);
+  const height = Math.ceil(maxY - minY + worldPad * 2);
+  const roadHalfW = design.roadHalfW;
+
+  // Ordered checkpoint gates at 25%, 50%, 75% around the closed loop
+  const cpSegs = [
+    Math.floor(n * 0.25),
+    Math.floor(n * 0.5),
+    Math.floor(n * 0.75),
+  ];
+  const checkpoints: Checkpoint[] = cpSegs.map((seg) => ({
+    x: track[seg].x,
+    y: track[seg].y,
+    activated: false,
+  }));
+
+  const spawnX = track[0].x;
+  const spawnY = track[0].y;
+  const rng = mulberry32(4100 + tier * 173 + 91);
+
+  const isNearGate = (seg: number, distSegs: number) => {
+    const checkList = [0, ...cpSegs];
+    return checkList.some((g) => {
+      const diff = Math.abs(seg - g);
+      return Math.min(diff, n - diff) <= distSegs;
+    });
+  };
+
+  // Scatter coins along sweeping apexes (both rewarding racing lines and enabling shield perks)
+  const coins: Coin[] = [];
+  let coinId = 1;
+  const coinCount = 16 + Math.min(10, tier);
+  for (let i = 0; i < coinCount; i++) {
+    const seg = Math.floor(((i + 0.5) / coinCount) * n) % n;
+    if (isNearGate(seg, 2)) continue;
+    const p = track[seg];
+    const pNext = track[(seg + 1) % n];
+    const dx = pNext.x - p.x;
+    const dy = pNext.y - p.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const offset = (i % 3 === 0 ? 0.34 : i % 3 === 1 ? -0.34 : 0) * roadHalfW;
+    coins.push({
+      id: coinId++,
+      x: p.x + nx * offset,
+      y: p.y + ny * offset,
+      r: 12,
+      kind: 'normal',
+      collected: false,
+      bobOffset: rng() * Math.PI * 2,
+    });
+  }
+
+  // Place tabletop hazards: boost pads, oil slicks, glue spills, thumbtack spikes, rolling balls
+  const hazards: MicroHazard[] = [];
+  let hazId = 1;
+  const totalSlots = 8 + tier * 2;
+  for (let i = 0; i < totalSlots; i++) {
+    const seg = Math.floor(((i + 0.4) / totalSlots) * n) % n;
+    if (isNearGate(seg, 4)) continue;
+    const p = track[seg];
+    const pNext = track[(seg + 1) % n];
+    const dx = pNext.x - p.x;
+    const dy = pNext.y - p.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const tx = dx / len;
+    const ty = dy / len;
+    const nx = -ty;
+    const ny = tx;
+    const tangentAngle = Math.atan2(ty, tx);
+
+    let kind: MicroHazardKind;
+    const mod = (i + tier) % 5;
+    if (mod === 0) kind = 'boost';
+    else if (mod === 1) kind = 'oil';
+    else if (mod === 2) kind = 'tack';
+    else if (mod === 3) kind = 'glue';
+    else kind = tier >= 1 ? 'ball' : 'oil';
+
+    const sideSign = i % 2 === 0 ? 1 : -1;
+    const latOffset =
+      kind === 'boost'
+        ? 0
+        : kind === 'ball'
+        ? 0
+        : sideSign * roadHalfW * (0.3 + rng() * 0.25);
+
+    const hx = p.x + nx * latOffset;
+    const hy = p.y + ny * latOffset;
+    hazards.push({
+      id: hazId++,
+      kind,
+      x: hx,
+      y: hy,
+      origX: hx,
+      origY: hy,
+      r: kind === 'boost' ? 26 : kind === 'oil' ? 24 : kind === 'glue' ? 26 : kind === 'ball' ? 16 : 13,
+      angle: kind === 'ball' ? tangentAngle + Math.PI / 2 : tangentAngle,
+      moveAmp: kind === 'ball' ? roadHalfW * 0.56 : 0,
+      moveSpeed: kind === 'ball' ? 1.55 + tier * 0.14 : 0,
+      movePhase: rng() * Math.PI * 2,
+    });
+  }
+
+  // Place giant decorative tabletop props strictly outside the road curbs
+  const propPool = MICRO_STYLE_PROPS[style];
+  const props: MicroProp[] = [];
+  const safeClearance = roadHalfW + 66;
+  let attempts = 0;
+  const targetProps = 26;
+  while (props.length < targetProps && attempts < 360) {
+    attempts += 1;
+    const px = 90 + rng() * (width - 180);
+    const py = 90 + rng() * (height - 180);
+    if (minDistToTrackPts(track, px, py) < safeClearance) continue;
+    if (props.some((pr) => Math.hypot(pr.x - px, pr.y - py) < 110)) continue;
+    props.push({
+      kind: propPool.kinds[Math.floor(rng() * propPool.kinds.length)],
+      x: px,
+      y: py,
+      angle: rng() * Math.PI * 2,
+      scale: 0.85 + rng() * 0.45,
+      color: propPool.colors[Math.floor(rng() * propPool.colors.length)],
+    });
+  }
+
+  return {
+    index: meta.index,
+    name: meta.name,
+    difficulty: meta.difficulty,
+    theme: meta.theme,
+    underground: false,
+    scrollSpeed: 0,
+    freefall: false,
+    fallSpeed: 0,
+    doodle: false,
+    micro: true,
+    microLaps: laps,
+    microRoadHalfW: roadHalfW,
+    microTableStyle: style,
+    microTrack: track,
+    microCheckpointSegs: cpSegs,
+    microHazards: hazards,
+    microProps: props,
+    shaftWidth: 0,
+    width,
+    height,
+    spawnX,
+    spawnY,
+    tiles: [],
+    spikes: [],
+    spikeBlocks: [],
+    doodlePlatforms: [],
+    doodleHazards: [],
+    fallingBlocks: [],
+    platforms: [],
+    coins,
+    signs: [],
+    checkpoint: checkpoints[1] ?? checkpoints[0],
+    checkpoints,
+    goal: {
+      x: spawnX,
+      y: spawnY,
+      poleHeight: 0,
       reached: false,
       wavePhase: 0,
     },
@@ -1913,6 +2469,27 @@ function findSafeFreefallCheckpointY(level: LevelData, targetY: number): number 
 
 function applyCheckpointsForDifficulty(level: LevelData, difficulty: Difficulty): LevelData {
   const desiredCount = getCheckpointCountForDifficulty(difficulty);
+
+  if (level.micro) {
+    const allSegs = level.microCheckpointSegs;
+    const chosenSegs =
+      desiredCount >= 3
+        ? allSegs.slice(0, 3)
+        : desiredCount === 2
+        ? [Math.floor(level.microTrack.length * 0.34), Math.floor(level.microTrack.length * 0.67)]
+        : [Math.floor(level.microTrack.length * 0.5)];
+    const cps: Checkpoint[] = chosenSegs.map((seg) => ({
+      x: level.microTrack[seg].x,
+      y: level.microTrack[seg].y,
+      activated: false,
+    }));
+    return {
+      ...level,
+      microCheckpointSegs: chosenSegs,
+      checkpoint: cps[0] ?? level.checkpoint,
+      checkpoints: cps,
+    };
+  }
 
   if (level.doodle) {
     const all = [...level.checkpoints].sort((a, b) => b.y - a.y); // Bottom -> top
@@ -2009,6 +2586,38 @@ function applyCheckpointsForDifficulty(level: LevelData, difficulty: Difficulty)
 export function applyDifficulty(level: LevelData, difficulty: Difficulty): LevelData {
   if (difficulty === 'max') {
     return applyCheckpointsForDifficulty(level, difficulty);
+  }
+
+  if (level.micro) {
+    const roadMult = difficulty === 'easy' ? 1.18 : 1.08;
+    const speedMult = difficulty === 'easy' ? 0.68 : 0.85;
+    let tackSeen = 0;
+    let ballSeen = 0;
+    const microHazards = level.microHazards
+      .filter((h) => {
+        if (h.kind === 'boost') return true;
+        if (h.kind === 'tack') {
+          tackSeen += 1;
+          return difficulty === 'easy' ? tackSeen % 3 === 0 : tackSeen % 2 === 1;
+        }
+        if (h.kind === 'ball') {
+          ballSeen += 1;
+          return difficulty === 'easy' ? ballSeen % 3 === 0 : ballSeen % 2 === 1;
+        }
+        return true;
+      })
+      .map((h) => ({
+        ...h,
+        moveSpeed: h.moveSpeed * speedMult,
+      }));
+    return applyCheckpointsForDifficulty(
+      {
+        ...level,
+        microRoadHalfW: Math.round(level.microRoadHalfW * roadMult),
+        microHazards,
+      },
+      difficulty
+    );
   }
 
   if (level.doodle) {
@@ -2176,12 +2785,15 @@ export function applyDifficulty(level: LevelData, difficulty: Difficulty): Level
 }
 
 /**
- * Builds any of the 40 escalating levels for Rage Elrik Rage
- * (1–10: surface, 11–20: underground auto-scroll, 21–30: free-fall spike blocks, 31–40: Doodle Jump).
+ * Builds any of the 50 escalating levels for Rage Elrik Rage
+ * (1–10: surface, 11–20: underground auto-scroll, 21–30: free-fall, 31–40: Doodle Jump, 41–50: Micro Machines '96).
  */
 export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelData {
   const levelIndex = Math.max(0, Math.min(LEVEL_COUNT - 1, Math.floor(rawIndex)));
   const meta = LEVEL_METAS[levelIndex];
+  if (meta.micro) {
+    return applyDifficulty(buildMicroLevel(meta), difficulty);
+  }
   if (meta.doodle) {
     return applyDifficulty(buildDoodleLevel(meta), difficulty);
   }
@@ -2534,6 +3146,14 @@ export function buildLevel(rawIndex = 0, difficulty: Difficulty = 'max'): LevelD
     freefall: false,
     fallSpeed: 0,
     doodle: false,
+    micro: false,
+    microLaps: 0,
+    microRoadHalfW: 0,
+    microTableStyle: 'wood',
+    microTrack: [],
+    microCheckpointSegs: [],
+    microHazards: [],
+    microProps: [],
     shaftWidth: 0,
     width: b.cursor * TILE_SIZE,
     height: WORLD_HEIGHT,

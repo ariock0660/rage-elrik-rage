@@ -165,6 +165,19 @@ export class SoundEngine {
           this.tone('square', 1046, 1046, 0.12, 0.1, 0.06);
           this.tone('triangle', 1319, 1568, 0.2, 0.12, 0.12);
           break;
+        case 'boostPad':
+          this.tone('sawtooth', 260, 880, 0.16, 0.11);
+          this.tone('triangle', 520, 1240, 0.18, 0.1, 0.04);
+          break;
+        case 'oilSlip':
+          this.tone('sine', 420, 190, 0.18, 0.11);
+          this.noise(0.11, 0.08);
+          break;
+        case 'lapComplete':
+          this.tone('triangle', 587, 587, 0.08, 0.12);
+          this.tone('triangle', 880, 880, 0.09, 0.12, 0.07);
+          this.tone('square', 1175, 1175, 0.18, 0.1, 0.14);
+          break;
         case 'death':
           // Classic sarcastic descending troll sting
           this.tone('square', 440, 415, 0.11, 0.11);

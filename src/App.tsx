@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
+  Car,
   ChevronLeft,
   ChevronRight,
   Coins,
@@ -247,7 +248,7 @@ export default function App() {
   const musicRef = useRef<MusicPlayer | null>(null);
   const gamepadRef = useRef<GamepadPoller>(new GamepadPoller());
   const keysRef = useRef<Set<string>>(new Set());
-  const touchRef = useRef({ left: false, right: false, jump: false, jumpJust: false });
+  const touchRef = useRef({ left: false, right: false, jump: false, jumpJust: false, down: false });
   const jumpQueuedRef = useRef(false);
 
   const valkyrieFramesRef = useRef<ActionFrames | null>(null);
@@ -773,6 +774,7 @@ export default function App() {
       touchRef.current.right = false;
       touchRef.current.jump = false;
       touchRef.current.jumpJust = false;
+      touchRef.current.down = false;
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
@@ -911,7 +913,7 @@ export default function App() {
         jumpJustPressed:
           !suppressJumpThisFrame &&
           (jumpQueuedRef.current || touch.jumpJust || pad.jumpJustPressed),
-        down: keys.has('ArrowDown') || keys.has('KeyS'),
+        down: keys.has('ArrowDown') || keys.has('KeyS') || touch.down,
       };
       jumpQueuedRef.current = false;
       touch.jumpJust = false;
@@ -952,6 +954,23 @@ export default function App() {
         const progressPct =
           world.mode === 'victory'
             ? 100
+            : world.level.micro
+            ? Math.max(
+                0,
+                Math.min(
+                  99,
+                  Math.round(
+                    ((world.microLap -
+                      1 +
+                      (world.microNextGateIdx === 0 &&
+                      world.microTrackSeg > world.level.microTrack.length * 0.82
+                        ? 0
+                        : world.microTrackSeg / Math.max(1, world.level.microTrack.length))) /
+                      Math.max(1, world.level.microLaps)) *
+                      100
+                  )
+                )
+              )
             : world.level.doodle
             ? Math.max(
                 0,
@@ -1007,6 +1026,7 @@ export default function App() {
           levelIndex: world.levelIndex,
           finished: world.mode === 'victory',
           finishTime: world.mode === 'victory' ? world.elapsedTime : null,
+          carAngle: world.level.micro ? world.carAngle : undefined,
         });
       }
 
@@ -1106,6 +1126,7 @@ export default function App() {
                   )}
                   {hud.isFreefall && <Wind className="w-3 h-3 text-[#7dd3fc]" />}
                   {hud.isDoodle && <ArrowUp className="w-3 h-3 text-[#86efac] stroke-[3]" />}
+                  {hud.isMicro && <Car className="w-3 h-3 text-[#fdba74]" />}
                   <span>
                     Niveau {hud.levelIndex + 1}/{LEVEL_COUNT}
                   </span>
@@ -1124,9 +1145,38 @@ export default function App() {
                 </div>
               </div>
 
+              {hud.isMicro && (
+                <>
+                  <div className="hidden md:block" data-testid="lap-counter">
+                    <div className="text-[10px] font-bold tracking-wider uppercase text-[#fde68a] hud-text-stroke-sm leading-none">
+                      Tour
+                    </div>
+                    <div className="font-display text-2xl font-bold leading-none text-[#fde047] font-mono-num hud-text-stroke">
+                      {hud.microLap}/{hud.microLaps}
+                    </div>
+                  </div>
+                  <div className="hidden xl:block" data-testid="speed-counter">
+                    <div className="text-[10px] font-bold tracking-wider uppercase text-[#bae6fd] hud-text-stroke-sm leading-none">
+                      Vitesse
+                    </div>
+                    <div className="font-display text-xl font-bold leading-none text-[#38bdf8] font-mono-num hud-text-stroke whitespace-nowrap">
+                      {hud.carSpeedKmh} <span className="text-xs">km/h</span>
+                    </div>
+                  </div>
+                </>
+              )}
+
               <div className="hidden lg:block w-28">
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase text-white hud-text-stroke-sm leading-none mb-1">
-                  <span>{hud.isDoodle ? 'Hauteur' : hud.isFreefall ? 'Chute' : 'Drapeau'}</span>
+                  <span>
+                    {hud.isMicro
+                      ? 'Course'
+                      : hud.isDoodle
+                      ? 'Hauteur'
+                      : hud.isFreefall
+                      ? 'Chute'
+                      : 'Drapeau'}
+                  </span>
                   <span className="font-mono-num">{hud.progressPct}%</span>
                 </div>
                 <div className="h-3 rounded-full bg-[#1e293b]/80 border-2 border-[#181822] overflow-hidden">
@@ -1418,27 +1468,53 @@ export default function App() {
               </button>
             </div>
             {!hud.isDoodle && (
-              <button
-                type="button"
-                aria-label={hud.isFreefall ? 'Freiner la chute' : 'Sauter'}
-                onPointerDown={() => {
-                  audioRef.current.unlock();
-                  touchRef.current.jump = true;
-                  touchRef.current.jumpJust = true;
-                }}
-                onPointerUp={() => {
-                  touchRef.current.jump = false;
-                }}
-                onPointerLeave={() => {
-                  touchRef.current.jump = false;
-                }}
-                onPointerCancel={() => {
-                  touchRef.current.jump = false;
-                }}
-                className="arcade-btn px-6 h-14 rounded-xl bg-[#f59e0b] text-[#2b2118] font-display text-lg font-bold"
-              >
-                {hud.isFreefall ? 'Frein' : 'Saut'}
-              </button>
+              <div className="flex gap-2">
+                {hud.isMicro && (
+                  <button
+                    type="button"
+                    aria-label="Freiner ou reculer"
+                    onPointerDown={() => {
+                      audioRef.current.unlock();
+                      touchRef.current.down = true;
+                    }}
+                    onPointerUp={() => {
+                      touchRef.current.down = false;
+                    }}
+                    onPointerLeave={() => {
+                      touchRef.current.down = false;
+                    }}
+                    onPointerCancel={() => {
+                      touchRef.current.down = false;
+                    }}
+                    className="arcade-btn px-4 h-14 rounded-xl bg-[#ef4444] text-white font-display text-base font-bold"
+                  >
+                    Frein
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={
+                    hud.isMicro ? 'Accélérer' : hud.isFreefall ? 'Freiner la chute' : 'Sauter'
+                  }
+                  onPointerDown={() => {
+                    audioRef.current.unlock();
+                    touchRef.current.jump = true;
+                    touchRef.current.jumpJust = true;
+                  }}
+                  onPointerUp={() => {
+                    touchRef.current.jump = false;
+                  }}
+                  onPointerLeave={() => {
+                    touchRef.current.jump = false;
+                  }}
+                  onPointerCancel={() => {
+                    touchRef.current.jump = false;
+                  }}
+                  className="arcade-btn px-6 h-14 rounded-xl bg-[#f59e0b] text-[#2b2118] font-display text-lg font-bold"
+                >
+                  {hud.isMicro ? 'Gaz' : hud.isFreefall ? 'Frein' : 'Saut'}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1739,6 +1815,8 @@ export default function App() {
                   ? 'Monde 2 terminé ! Place au Monde 3 : Chute libre entre les blocs pic !'
                   : hud.levelIndex === 29
                   ? 'Monde 3 terminé ! Place au Monde 4 : Ascension style Doodle Jump !'
+                  : hud.levelIndex === 39
+                  ? 'Monde 4 terminé ! Place au Monde 5 : Course Micro Machines ’96 !'
                   : hud.displayDeaths <= 0
                   ? 'Score parfait ! Prêt pour la suite ?'
                   : `${hud.levelName} vaincu — le prochain pique davantage.`

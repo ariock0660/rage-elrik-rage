@@ -51,6 +51,7 @@ export interface LocalSyncPayload {
   levelIndex: number;
   finished: boolean;
   finishTime: number | null;
+  carAngle?: number;
 }
 
 export type MpMessage =
@@ -1206,7 +1207,7 @@ export class MultiplayerClient {
     if (now - this.lastSendAt < STATE_SEND_INTERVAL_MS) return;
 
     // Tiny delta skip when completely idle to save bandwidth (keep 200ms heartbeat)
-    const sig = `${Math.round(payload.x)}|${Math.round(payload.y)}|${Math.round(payload.vx)}|${Math.round(payload.vy)}|${payload.action}|${payload.dead ? 1 : 0}|${payload.levelIndex}|${payload.finished ? 1 : 0}`;
+    const sig = `${Math.round(payload.x)}|${Math.round(payload.y)}|${Math.round(payload.vx)}|${Math.round(payload.vy)}|${Math.round((payload.carAngle ?? 0) * 100)}|${payload.action}|${payload.dead ? 1 : 0}|${payload.levelIndex}|${payload.finished ? 1 : 0}`;
     if (sig === this.lastSentSig && now - this.lastHeartbeatAt < 200) return;
 
     this.lastSendAt = now;

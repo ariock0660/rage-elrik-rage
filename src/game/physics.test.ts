@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyCoinPerk,
   createInitialWorld,
+  findNearestTrackPoint,
   getHudSnapshot,
   killPlayer,
   resolveRemotePlayerCollisions,
@@ -487,7 +488,7 @@ test('music playlist includes all 3 relative MP3 tracks and loops 0 -> 1 -> 2 ->
 });
 
 test('all 10 World 3 free-fall levels (21–30) escalate fall speed, contain spike blocks, and keep drop start safe', () => {
-  assert.equal(LEVEL_COUNT, 40);
+  assert.equal(LEVEL_COUNT, 50);
   let prevFall = 0;
   for (let i = 20; i < 30; i++) {
     const w = createInitialWorld(null, i);
@@ -797,7 +798,7 @@ test('checkpoints scale by difficulty across all 4 worlds (1 easy, 2 normal, 3 m
   assert.equal(getCheckpointCountForDifficulty('normal'), 2);
   assert.equal(getCheckpointCountForDifficulty('max'), 3);
 
-  const sampleIndices = [0, 10, 20, 30, 39];
+  const sampleIndices = [0, 10, 20, 30, 39, 40, 49];
   for (const idx of sampleIndices) {
     for (const diff of ['easy', 'normal', 'max'] as const) {
       const lvl = buildLevel(idx, diff);
@@ -807,7 +808,14 @@ test('checkpoints scale by difficulty across all 4 worlds (1 easy, 2 normal, 3 m
         expected,
         `Level ${idx + 1} (${diff}) expected ${expected} checkpoints, got ${lvl.checkpoints.length}`
       );
-      if (lvl.freefall) {
+      if (lvl.micro) {
+        for (let c = 1; c < lvl.microCheckpointSegs.length; c++) {
+          assert.ok(
+            lvl.microCheckpointSegs[c] > lvl.microCheckpointSegs[c - 1],
+            `Micro level ${idx + 1} (${diff}) checkpoints must progress sequentially along track`
+          );
+        }
+      } else if (lvl.freefall) {
         for (let c = 1; c < lvl.checkpoints.length; c++) {
           assert.ok(
             lvl.checkpoints[c].y > lvl.checkpoints[c - 1].y,
@@ -1143,5 +1151,162 @@ test('multiplayer progression mode chooses sequential wrapping or non-repeating 
   assert.equal(canTriggerAutoAdvance(3, -1, 10, 2, 10), false, 'Stale round packet ignored');
   assert.equal(canTriggerAutoAdvance(3, -1, 10, 3, 9), false, 'Stale level packet ignored');
 });
+
+test('all 10 World 5 Micro Machines levels (41–50) have valid closed tracks, safe spawns, outer props, and difficulty scaling', () => {
+  const styles = new Set<string>();
+  for (let i = 40; i < 50; i++) {
+    const w = createInitialWorld(null, i, 'max');
+    w.mode = 'playing';
+    assert.equal(w.level.micro, true, `Level ${i + 1} must be micro mode`);
+    assert.equal(w.level.doodle, false);
+    assert.equal(w.level.freefall, false);
+    assert.equal(w.level.underground, false);
+    assert.ok(w.level.microTrack.length >= 90, `Level ${i + 1} track must be smoothly sampled`);
+    assert.ok(w.level.microLaps >= 2 && w.level.microLaps <= 3);
+    assert.ok(w.level.microRoadHalfW >= 70);
+    assert.ok(w.level.coins.length >= 10, `Level ${i + 1} must scatter coins along apexes`);
+    assert.ok(w.level.microHazards.length >= 6, `Level ${i + 1} must include tabletop hazards`);
+    styles.add(w.level.microTableStyle);
+
+    // Every tabletop prop must sit strictly outside the road curbs
+    for (const pr of w.level.microProps) {
+      const nearest = findNearestTrackPoint(w.level.microTrack, pr.x, pr.y);
+      assert.ok(
+        nearest.dist >= w.level.microRoadHalfW + 50,
+        `Level ${i + 1} prop (${pr.kind}) sits too close to road (${nearest.dist.toFixed(1)}px)`
+      );
+    }
+
+    // Must survive 2 seconds idle at the start line without dying
+    for (let f = 0; f < 120; f++) {
+      stepWorld(w, idleInput(), 1 / 60, 1280);
+    }
+    assert.equal(w.player.dead, false, `Level ${i + 1} spawn must be safe while idle`);
+
+    // Difficulty widens road & scales checkpoints (easy: 1, normal: 2, max: 3)
+    const easyLvl = buildLevel(i, 'easy');
+    const normLvl = buildLevel(i, 'normal');
+    assert.ok(easyLvl.microRoadHalfW > normLvl.microRoadHalfW);
+    assert.ok(normLvl.microRoadHalfW > w.level.microRoadHalfW);
+    assert.equal(easyLvl.checkpoints.length, 1);
+    assert.equal(normLvl.checkpoints.length, 2);
+    assert.equal(w.level.checkpoints.length, 3);
+  }
+  assert.equal(styles.size, 10, 'All 10 World 5 tracks must have distinct tabletop styles');
+});
+
+test('Micro Machines mechanics: gas, steering, boost pad, oil slip, table-edge death, shield rescue, bumper collision, and lap completion', () => {
+  const w = createInitialWorld(null, 40, 'max');
+  w.mode = 'playing';
+  w.level.microHazards = [];
+  const startX = w.player.x;
+  const startY = w.player.y;
+  const startAngle = w.carAngle;
+
+  // Gas accelerates forward along carAngle
+  for (let f = 0; f < 30; f++) {
+    stepWorld(w, { left: false, right: false, jumpHeld: true, jumpJustPressed: false }, 1 / 60, 1280);
+  }
+  assert.ok(w.carSpeed > 150, `Expected car to accelerate, got ${w.carSpeed}`);
+  assert.ok(Math.hypot(w.player.x - startX, w.player.y - startY) > 40);
+  assert.ok(getHudSnapshot(w).carSpeedKmh > 60);
+
+  // Steering rotates carAngle smoothly
+  stepWorld(w, { left: false, right: true, jumpHeld: true, jumpJustPressed: false }, 1 / 60, 1280);
+  assert.ok(w.carAngle > startAngle, 'Right steer must increase carAngle');
+
+  // Boost pad triggers speed surge
+  w.level.microHazards = [
+    {
+      id: 700,
+      kind: 'boost',
+      x: w.player.x,
+      y: w.player.y,
+      origX: w.player.x,
+      origY: w.player.y,
+      r: 30,
+      angle: w.carAngle,
+      moveAmp: 0,
+      moveSpeed: 0,
+      movePhase: 0,
+    },
+  ];
+  stepWorld(w, { left: false, right: false, jumpHeld: true, jumpJustPressed: false }, 1 / 60, 1280);
+  assert.ok(w.carBoostTimer > 0.5);
+  assert.ok(w.carSpeed > 450, `Boost pad must surge speed, got ${w.carSpeed}`);
+
+  // Oil slick triggers slippery state
+  w.level.microHazards = [
+    {
+      id: 701,
+      kind: 'oil',
+      x: w.player.x,
+      y: w.player.y,
+      origX: w.player.x,
+      origY: w.player.y,
+      r: 30,
+      angle: 0,
+      moveAmp: 0,
+      moveSpeed: 0,
+      movePhase: 0,
+    },
+  ];
+  stepWorld(w, { left: false, right: false, jumpHeld: true, jumpJustPressed: false }, 1 / 60, 1280);
+  assert.ok(w.carOilTimer > 0.5);
+
+  // Golden Shield rescues car off the tabletop edge back onto centerline
+  w.level.microHazards = [];
+  w.shieldCharges = 1;
+  w.player.x = -500;
+  w.player.y = -500;
+  stepWorld(w, idleInput(), 1 / 60, 1280);
+  assert.equal(w.player.dead, false);
+  assert.equal(w.shieldCharges, 0);
+  assert.ok(findNearestTrackPoint(w.level.microTrack, w.player.x, w.player.y).dist < 8);
+
+  // Without shield, plunging off table edge kills player (clear shield-break hitstop first)
+  w.hitstopTimer = 0;
+  w.player.invulnTimer = 0;
+  w.player.x = -500;
+  w.player.y = -500;
+  stepWorld(w, idleInput(), 1 / 60, 1280);
+  assert.equal(w.player.dead, true);
+
+  // Radial multiplayer car bumper collision
+  respawnPlayer(w, false);
+  const bumpFriend = makeRemoteFriend({
+    x: w.player.x + 10,
+    y: w.player.y,
+    levelIndex: 40,
+    carAngle: 0,
+  });
+  assert.equal(resolveRemotePlayerCollisions(w, [bumpFriend], true), 1);
+
+  // Anti-cheat ordered checkpoint gates -> lap completion -> victory
+  const n = w.level.microTrack.length;
+  // Trying to cross finish without passing checkpoints does NOT complete lap
+  w.microTrackSeg = n - 2;
+  w.player.x = w.level.microTrack[0].x;
+  w.player.y = w.level.microTrack[0].y;
+  stepWorld(w, idleInput(), 1 / 60, 1280);
+  assert.equal(w.microLap, 1);
+
+  // Complete all laps cleanly in order
+  for (let lap = 1; lap <= w.level.microLaps; lap++) {
+    for (let g = 0; g < w.level.microCheckpointSegs.length; g++) {
+      const seg = w.level.microCheckpointSegs[g];
+      w.player.x = w.level.microTrack[seg].x;
+      w.player.y = w.level.microTrack[seg].y;
+      stepWorld(w, idleInput(), 1 / 60, 1280);
+    }
+    w.microTrackSeg = n - 2;
+    w.player.x = w.level.microTrack[1].x;
+    w.player.y = w.level.microTrack[1].y;
+    stepWorld(w, idleInput(), 1 / 60, 1280);
+  }
+  assert.equal(w.mode, 'victory');
+  assert.equal(getHudSnapshot(w).progressPct, 100);
+});
+
 
 

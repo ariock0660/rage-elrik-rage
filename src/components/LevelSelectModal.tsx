@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowUp, Check, Flame, Wind, X } from 'lucide-react';
+import { ArrowUp, Car, Check, Flame, Wind, X } from 'lucide-react';
 import { LEVEL_METAS, LevelMeta, getEffectiveSpeed } from '../game/level';
 import { Difficulty } from '../game/types';
 import { DifficultySelector } from './DifficultySelector';
@@ -27,10 +27,11 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
 }) => {
   if (!open) return null;
 
-  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground && !m.freefall && !m.doodle);
+  const surfaceLevels = LEVEL_METAS.filter((m) => !m.underground && !m.freefall && !m.doodle && !m.micro);
   const undergroundLevels = LEVEL_METAS.filter((m) => m.underground);
   const freefallLevels = LEVEL_METAS.filter((m) => m.freefall);
   const doodleLevels = LEVEL_METAS.filter((m) => m.doodle);
+  const microLevels = LEVEL_METAS.filter((m) => m.micro);
 
   const renderGrid = (levels: LevelMeta[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -48,6 +49,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 ? 'bg-[#fde047] hover:bg-[#facc15]'
                 : done
                 ? 'bg-[#dcfce7] hover:bg-[#bbf7d0]'
+                : meta.micro
+                ? 'bg-[#ffedd5] hover:bg-[#fed7aa]'
                 : meta.doodle
                 ? 'bg-[#ecfccb] hover:bg-[#d9f99d]'
                 : meta.freefall
@@ -68,6 +71,8 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                 <span className="w-5 h-5 rounded-full bg-[#16a34a] text-white flex items-center justify-center shrink-0">
                   <Check className="w-3 h-3 stroke-[3]" />
                 </span>
+              ) : meta.micro ? (
+                <Car className="w-4 h-4 text-[#b45309] shrink-0" aria-hidden="true" />
               ) : meta.underground ? (
                 <Flame className="w-4 h-4 text-[#ea580c] shrink-0" aria-hidden="true" />
               ) : meta.freefall ? (
@@ -87,6 +92,10 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
               {best !== undefined ? (
                 <div className="text-[10px] font-mono-num font-bold text-[#15803d] mt-0.5">
                   {best.toFixed(1)}s
+                </div>
+              ) : meta.micro ? (
+                <div className="text-[10px] font-mono-num font-semibold text-[#b45309] mt-0.5">
+                  {meta.microLaps ?? 2} tours
                 </div>
               ) : meta.scrollSpeed ? (
                 <div className="text-[10px] font-mono-num font-semibold text-[#c2410c] mt-0.5">
@@ -178,6 +187,14 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
               Monde 4 · Doodle Jump · Ascension (31–40)
             </h3>
             {renderGrid(doodleLevels)}
+          </div>
+
+          <div>
+            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#b45309] mb-2 inline-flex items-center gap-1.5">
+              <Car className="w-3.5 h-3.5" />
+              Monde 5 · Micro Machines ’96 · Courses (41–50)
+            </h3>
+            {renderGrid(microLevels)}
           </div>
         </div>
       </div>

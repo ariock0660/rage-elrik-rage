@@ -576,7 +576,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     {LEVEL_METAS.map((m) => (
                       <option key={m.index} value={m.index}>
                         {m.index + 1}. {m.name} (
-                        {m.doodle
+                        {m.micro
+                          ? `Micro Machines · ${m.microLaps ?? 2} tours`
+                          : m.doodle
                           ? `Doodle Jump ${Math.round((m.doodleHeight ?? 3600) / 100)}m`
                           : m.freefall
                           ? `Chute libre ${getEffectiveSpeed(m.fallSpeed ?? 0, snapshot.difficulty, 'fall')} px/s`
